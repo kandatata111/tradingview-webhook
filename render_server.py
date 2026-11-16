@@ -1548,6 +1548,9 @@ def api_resync_from_history():
 
     updated = []
     with _angle_lock:
+        # (2026-11-16) 件数は「最後の状態が最初と違うセル」だけ数える(途中で戻して直す往復は数えない)
+        _before = {(p, t): ((c or {}).get('direction'), (c or {}).get('dir_updated_at'))
+                   for p, tfs in _angle_data.items() for t, c in (tfs or {}).items()}
         for (pair, tf), info in latest_by_key.items():
             if pair not in PAIR_JP or tf not in TF_JP:
                 continue
@@ -1582,6 +1585,16 @@ def api_resync_from_history():
                 if (pair, tf) not in latest_by_key or latest_by_key[(pair, tf)]['direction'] != pc_dir:
                     cell['dir_updated_at'] = None
                 updated.append({'pair': pair, 'tf': tf, 'direction': pc_dir, 'source': 'pc'})
+        _seen = set(); _u2 = []
+        for u in updated:
+            k2 = (u['pair'], u['tf'])
+            if k2 in _seen:
+                continue
+            _seen.add(k2)
+            c2 = (_angle_data.get(u['pair']) or {}).get(u['tf']) or {}
+            if _before.get(k2) != (c2.get('direction'), c2.get('dir_updated_at')):
+                _u2.append(u)
+        updated = _u2
         snapshot = {k: dict(v) for k, v in _angle_data.items()}
     _save_angle_state()
     try:

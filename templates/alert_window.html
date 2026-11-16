@@ -909,7 +909,7 @@ document.addEventListener('DOMContentLoaded', () => {
           if (data.updated_count > 0) {
             alert(`再構築しました(${data.updated_count}件のセルを更新しました)`);
           } else {
-            alert('再構築しました(変更はありませんでした)');
+            alert('全て揃っています(変更はありませんでした)');
           }
         } else {
           alert('再構築に失敗しました: ' + (data.msg || '不明なエラー'));
