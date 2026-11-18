@@ -644,11 +644,17 @@ function miniAlertCheck(){
   else if (n === 0) document.body.classList.remove('alerting');
   if (n < _miniN0) _miniN0 = n;
 }
+// 縮める/戻すときは、左下を動かさない(2026-11-18): 大きさを変えたあと、下の端が元の位置になるように上下に動かす
+function keepBL(w, h){
+  const bot = window.screenY + window.outerHeight, x = window.screenX;
+  try { window.resizeTo(w, h); } catch(e) {}
+  try { window.moveTo(x, Math.max(0, bot - h)); } catch(e) {}
+}
 function miniFit(){
   const bar = $('miniBar'); if (!bar) return;
   const r = bar.getBoundingClientRect();
   const fw = window.outerWidth - window.innerWidth, fh = window.outerHeight - window.innerHeight;
-  try { window.resizeTo(Math.ceil(r.width) + fw, Math.ceil(r.height) + fh); } catch(e) {}
+  keepBL(Math.ceil(r.width) + fw, Math.ceil(r.height) + fh);
 }
 function miniOn(){
   if (document.body.classList.contains('mini')) return;
@@ -661,7 +667,7 @@ function miniOff(){
   if (!document.body.classList.contains('mini')) return;
   document.body.classList.remove('mini', 'alerting');
   let sz = null; try { sz = JSON.parse(localStorage.getItem('alertWindowMiniSize') || 'null'); localStorage.setItem('alertWindowMini', '0'); } catch(e) {}
-  if (sz && sz.w && sz.h) { try { window.resizeTo(sz.w, sz.h); } catch(e) {} }
+  if (sz && sz.w && sz.h) keepBL(sz.w, sz.h);
 }
 function renderMatrix(){
   updateAckAllBtn();
