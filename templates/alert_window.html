@@ -217,7 +217,8 @@
     <div class="stab" data-tab="view">
       <div class="srow"><span class="slbl">文字サイズ</span><span class="hmFontSizeRow"><select id="hmFontSizeSelect"></select></span>
         <span class="slbl" style="margin-left:12px">経過<span class="qm" title="ダウ転換・雲交差からの経過の表示(バー数 / 経過時間 DD/hh/mm)">?</span></span><span class="hmFontSizeRow"><select id="barsDisplaySelect"><option value="bars">バー数</option><option value="elapsed">経過時間</option></select></span></div>
-      <div class="srow"><span class="slbl">表示選択<span class="qm" title="ヒートマップに出すもの。ダウ転換(▲▼のセル)・雲交差(GC/DCの帯)・両方">?</span></span><span class="hmFontSizeRow"><select id="cloudDotSelect"><option value="both">両方表示</option><option value="dow">ダウ転換のみ表示</option><option value="cloud">雲交差のみ表示</option></select></span></div>
+      <div class="srow"><span class="slbl">表示選択<span class="qm" title="ヒートマップに出すもの。ダウ転換(▲▼のセル)・雲交差(GC/DCの帯)・両方">?</span></span><span class="hmFontSizeRow"><select id="cloudDotSelect"><option value="both">両方表示</option><option value="dow">ダウ転換のみ表示</option><option value="cloud">雲交差のみ表示</option></select></span>
+        <span class="slbl" style="margin-left:12px">雲の厚み<span class="qm" title="雲交差の帯の経過の右に、短期雲の今の厚み(%)を出します。雲交差タブの厚みの基準に届いている時は太字">?</span></span><span class="hmFontSizeRow"><select id="cloudThShowSelect"><option value="1">表示</option><option value="0">非表示</option></select></span></div>
       <div class="srow"><span class="slbl">表示ペア<span class="qm" title="チェックを外すと、その通貨ペアのヒートマップ・角度グラフを非表示にします">?</span></span><div class="chipGrid" id="visiblePairGrid"></div></div>
       <div class="srow"><span class="slbl">表示足<span class="qm" title="チェックを外すと、その時間足のヒートマップ列・角度グラフ列を非表示にします">?</span></span><div class="chipGrid" id="visibleTfGrid"></div></div>
     </div>
@@ -233,6 +234,9 @@
       <div class="srow"><span class="chipGrid" id="cloudOnGrid"></span><span class="slbl" style="width:auto;margin-left:8px">声</span><span class="voiceSelectRow"><select id="cloudVoiceSelect"></select></span></div>
       <div class="srow"><span class="slbl">▲ 上昇<span class="qm" title="短期雲がGC(上昇)/DC(下降)に交差した時(1分足は対象外)。{pair}=通貨ペア名 / {tf}=時間足名">?</span></span><input class="tmplIn" id="cloudTmplUp"><button class="testBtn" id="cloudTestUpBtn" title="テスト">▶</button></div>
       <div class="srow"><span class="slbl">▼ 下降</span><input class="tmplIn" id="cloudTmplDown"><button class="testBtn" id="cloudTestDownBtn" title="テスト">▶</button></div>
+      <div class="srow"><span class="chipGrid" id="cloudThOnGrid"></span><span class="qm" title="ONにすると、交差した時点では鳴らさず、交差してから短期雲の厚み(2本の線の差÷価格×100)が初めて下の%に届いた時に1回だけ鳴らします。届かないまま次の交差になった時は鳴りません。&#10;「ダウ転換+雲交差」も、厚みが届いた雲交差とダウ転換が同じ向きの時だけになります。&#10;厚みは確定した足の終値で測ります(届いた足が終わってから鳴ります)">?</span><span id="cloudThInputs" style="display:inline-flex;gap:6px;flex-wrap:wrap;margin-left:6px"></span></div>
+      <div class="srow"><span class="slbl">▲ 厚み<span class="qm" title="厚みの条件がONの時の声。{pair}=通貨ペア名 / {tf}=時間足名">?</span></span><input class="tmplIn" id="cloudThTmplUp"><button class="testBtn" id="cloudThTestUpBtn" title="テスト">▶</button></div>
+      <div class="srow"><span class="slbl">▼ 厚み</span><input class="tmplIn" id="cloudThTmplDown"><button class="testBtn" id="cloudThTestDownBtn" title="テスト">▶</button></div>
       <div class="srow"><span class="slbl">ペア<span class="qm" title="チェックした通貨ペアだけ音が鳴ります">?</span></span><div class="chipGrid" id="cloudEnablePairGrid"></div></div>
       <div class="srow"><span class="slbl">時間足<span class="qm" title="チェックした時間足だけ音が鳴ります">?</span></span><div class="chipGrid" id="cloudEnableTfGrid"></div></div>
       <div class="sdet open"><div class="sdetHead">▼ 向きがそろった時の発声<span class="qm" title="ある時間足で起きた時に、短い足から順に各時間足の向きが全部そろったら鳴ります。一番大きい段階の声だけ鳴ります。{pair}=通貨ペア名 / {tfs}=そろった時間足">?</span></div><div id="cloudAlignSettings"></div></div>
@@ -284,7 +288,7 @@
 <div class="clickInfo" id="clickInfo"></div>
 
 <script>
-const PAIRS = ['USDJPY','EURJPY','GBPJPY','AUDJPY','EURUSD','GBPUSD','AUDUSD','EURGBP','EURAUD','GBPAUD'];
+const PAIRS = ['USDJPY','EURJPY','GBPJPY','AUDJPY','EURUSD','GBPUSD','AUDUSD','EURGBP','EURAUD','GBPAUD','USDCHF'];   // USDCHF追加(2026-11-18)
 // 通貨ペアの並び順(ドラッグ&ドロップで変更。voiceSettings.pair_orderに保存し、どの端末でも同じ並びになる)
 function orderedPairs(){
   const saved = Array.isArray(voiceSettings && voiceSettings.pair_order) ? voiceSettings.pair_order : [];
@@ -293,7 +297,7 @@ function orderedPairs(){
   return out;
 }
 let _dnd = { dragging: null };
-const PAIR_JP = {USDJPY:'ドル円',EURJPY:'ユーロ円',GBPJPY:'ポンド円',AUDJPY:'オージー円',EURUSD:'ユーロドル',GBPUSD:'ポンドドル',AUDUSD:'オージードル',EURGBP:'ユーロポンド',EURAUD:'ユーロオージー',GBPAUD:'ポンドオージー'};
+const PAIR_JP = {USDJPY:'ドル円',EURJPY:'ユーロ円',GBPJPY:'ポンド円',AUDJPY:'オージー円',EURUSD:'ユーロドル',GBPUSD:'ポンドドル',AUDUSD:'オージードル',EURGBP:'ユーロポンド',EURAUD:'ユーロオージー',GBPAUD:'ポンドオージー',USDCHF:'ドルスイス'};
 const TF_ALL = ['1','5','15','60','240'];   // マトリクス(ヒートマップ)の列。1分はアラームのみ(角度なし)
 const BAR_TFS = ['5','15','60','240'];      // 角度の強さ比較グラフの列(1分は角度計算が無いので対象外)
 const TF_JP = {'1':'1分','5':'5分','15':'15分','60':'1時間','240':'4時間'};
@@ -326,6 +330,9 @@ let voiceSettings = {
   cloud_voice_name: '',
   // アラームの種類(2026-11-09): ダウ転換のみ / 雲交差のみ / ダウ転換+雲交差(同じ向きにそろった時)
   dow_on: true, cloud_on: true, combo_on: true,
+  cloud_th_on: false, cloud_th: {'5': 0.03, '15': 0.06, '60': 0.10, '240': 0.22},   // 雲交差に厚みの条件(2026-11-30)
+  cloud_th_template_up: '{pair}、{tf}、雲の厚みが条件を満たしました、上昇です。{pair}',
+  cloud_th_template_down: '{pair}、{tf}、雲の厚みが条件を満たしました、下降です。{pair}',
   combo_template_up: '{pair}、{tf}、ダウ転換と雲交差がそろいました、上昇です。{pair}',
   combo_template_down: '{pair}、{tf}、ダウ転換と雲交差がそろいました、下降です。{pair}',
   combo_enabled_pairs: {},
@@ -344,15 +351,18 @@ function comboAgrees(entry){
   const d = ((angleData || {})[entry.pair] || {})[entry.tf];
   if (!d) return false;
   if (entry.kind === 'cloud') { const e = effectiveCell(d); return !!e && e.direction === entry.direction; }
+  if (voiceSettings.cloud_th_on && !(d.th_fired_t && d.th_fired_t === d.cloud_t)) return false;   // 厚みの条件ON: 今の雲で厚みが届いている時だけ「そろった」(2026-11-30)
   return (entry.direction === 'up' && d.cloud === 'GC') || (entry.direction === 'down' && d.cloud === 'DC');
 }
 let activeCloudAlerts = {};   // 雲交差で点滅中の帯。key="ペア_時間足"→true (帯を左クリックすると解除)
-const CLOUD_TFS = ['5','15','60','240'];   // 雲交差の対象(短期雲。1分足は対象外)
+const CLOUD_TFS = ['5','15','60','240'];
+const CLOUD_TH_DEF = {'5': 0.03, '15': 0.06, '60': 0.10, '240': 0.22}, TF_SHORT = {'5': '5m', '15': '15', '60': '1h', '240': '4h'};   // 厚みの条件の初期値・画面の時間足表記(2026-11-30)
+function collectCloudTh(){ const o = Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {}); document.querySelectorAll('.cloudThIn').forEach(e => { const v = parseFloat(e.value); if (v >= 0) o[e.dataset.tf] = v; }); return o; }   // 雲交差の対象(短期雲。1分足は対象外)
 function isCloudSoundEnabled(entry){
   return (voiceSettings.cloud_enabled_pairs || {})[entry.pair] !== false && (voiceSettings.cloud_enabled_tfs || {})[entry.tf] !== false;
 }
 function buildCloudSpeechText(entry){
-  const tmpl = entry.direction === 'up' ? voiceSettings.cloud_template_up : voiceSettings.cloud_template_down;
+  const tmpl = entry.th ? (entry.direction === 'up' ? voiceSettings.cloud_th_template_up : voiceSettings.cloud_th_template_down) : (entry.direction === 'up' ? voiceSettings.cloud_template_up : voiceSettings.cloud_template_down);   // 厚みの条件で届いた時は厚みの声(2026-11-30)
   return (tmpl || '').split('{pair}').join(PAIR_JP[entry.pair] || entry.pair).split('{tf}').join(TF_JP[entry.tf] || entry.tf);
 }
 
@@ -601,6 +611,12 @@ function heatCellMarkup(pair, tf){
     if (ci) {
       cTxt = voiceSettings.bars_display === 'elapsed' ? (formatElapsedDHM(ci, tf) || '') : String(ci.bars).padStart(2,'0');
       cTxt = cTxt ? `[${cTxt}]` : '';
+    }
+    // 短期雲の厚み(%)(2026-11-30): 雲交差タブの基準に届いている(または今の雲で厚みの通知が出た)時は太字。非表示の設定なら今のまま
+    if (voiceSettings.cloud_th_show !== false && d.cloud_th !== null && d.cloud_th !== undefined && !isNaN(Number(d.cloud_th))) {
+      const thr = Number(Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {})[tf]), v = Number(d.cloud_th);
+      const hit = (thr > 0 && v >= thr) || (d.th_fired_t && d.th_fired_t === d.cloud_t);
+      cTxt += `${cTxt ? ' ' : ''}<span style="font-weight:${hit ? 800 : 400}">${v.toFixed(2)}%</span>`;
     }
     const cs = d.cloud === 'GC' ? 'cs-gc' : 'cs-dc';   // 案E: しま模様の地 + GC/DC文字
     strip = `<div class="cstrip ${cs}${activeCloudAlerts[cellKey(pair, tf)] ? ' alerting' : ''}" ${attrs}>${d.cloud}${cTxt ? ' ' + cTxt : ''}</div>`;
@@ -1241,6 +1257,7 @@ function renderSettingsPanel(){
   applyHmFontSize(hmSize);
   $('barsDisplaySelect').value = voiceSettings.bars_display === 'elapsed' ? 'elapsed' : 'bars';
   $('cloudDotSelect').value = viewSel();
+  $('cloudThShowSelect').value = voiceSettings.cloud_th_show === false ? '0' : '1';
 
   const mk = (kind, key, label, on) =>
     `<label class="toggleChip${on ? ' on' : ''}" data-kind="${kind}" data-key="${key}"><input type="checkbox" ${on ? 'checked' : ''}>${label}</label>`;
@@ -1259,6 +1276,10 @@ function renderSettingsPanel(){
   $('comboEnableTfGrid').innerHTML = CLOUD_TFS.map(tf => mk('xtf', tf, TF_JP[tf], (voiceSettings.combo_enabled_tfs || {})[tf] !== false)).join('');
   $('cloudTmplUp').value = voiceSettings.cloud_template_up || '';
   $('cloudTmplDown').value = voiceSettings.cloud_template_down || '';
+  $('cloudThOnGrid').innerHTML = mk('flag', 'cloud_th_on', '厚みの条件', !!voiceSettings.cloud_th_on);
+  { const th = Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {}); $('cloudThInputs').innerHTML = CLOUD_TFS.map(tf => `<label style="font-size:12px;white-space:nowrap">${TF_SHORT[tf]} <input type="number" class="cloudThIn" data-tf="${tf}" step="0.01" min="0" value="${th[tf]}" style="width:56px">%</label>`).join(''); }
+  $('cloudThTmplUp').value = voiceSettings.cloud_th_template_up || '';
+  $('cloudThTmplDown').value = voiceSettings.cloud_th_template_down || '';
   $('cloudEnablePairGrid').innerHTML = PAIRS.map(p => mk('cpair', p, PAIR_JP[p], (voiceSettings.cloud_enabled_pairs || {})[p] !== false)).join('');
   $('cloudEnableTfGrid').innerHTML = CLOUD_TFS.map(tf => mk('ctf', tf, TF_JP[tf], (voiceSettings.cloud_enabled_tfs || {})[tf] !== false)).join('');
   renderCalignSettings();
@@ -1293,6 +1314,10 @@ $('hmFontSizeSelect').addEventListener('change', () => {
 
 $('cloudDotSelect').addEventListener('change', () => {
   voiceSettings.cloud_dot = $('cloudDotSelect').value;
+  renderAll();
+});
+$('cloudThShowSelect').addEventListener('change', () => {
+  voiceSettings.cloud_th_show = $('cloudThShowSelect').value === '1';
   renderAll();
 });
 $('barsDisplaySelect').addEventListener('change', () => {
@@ -1348,6 +1373,16 @@ $('cloudTestDownBtn').addEventListener('click', () => {
   playBell();
   setTimeout(() => speak(buildCloudSpeechText({pair:'USDJPY', tf:'5', direction:'down'}), voiceSettings.cloud_voice_name), 450);
 });
+$('cloudThTestUpBtn').addEventListener('click', () => {
+  voiceSettings.cloud_th_template_up = $('cloudThTmplUp').value;
+  playBell();
+  setTimeout(() => speak(buildCloudSpeechText({pair:'USDJPY', tf:'15', direction:'up', th:true}), voiceSettings.cloud_voice_name), 450);
+});
+$('cloudThTestDownBtn').addEventListener('click', () => {
+  voiceSettings.cloud_th_template_down = $('cloudThTmplDown').value;
+  playBell();
+  setTimeout(() => speak(buildCloudSpeechText({pair:'USDJPY', tf:'15', direction:'down', th:true}), voiceSettings.cloud_voice_name), 450);
+});
 $('comboTestUpBtn').addEventListener('click', () => {
   voiceSettings.combo_template_up = $('comboTmplUp').value;
   playBell();
@@ -1366,6 +1401,9 @@ $('saveSettingsBtn').addEventListener('click', () => {
   voiceSettings.cloud_template_up = $('cloudTmplUp').value;
   voiceSettings.cloud_template_down = $('cloudTmplDown').value;
   voiceSettings.cloud_align = collectCalignSettings();
+  voiceSettings.cloud_th = collectCloudTh();
+  voiceSettings.cloud_th_template_up = $('cloudThTmplUp').value;
+  voiceSettings.cloud_th_template_down = $('cloudThTmplDown').value;
   voiceSettings.combo_template_up = $('comboTmplUp').value;
   voiceSettings.combo_template_down = $('comboTmplDown').value;
   fetch('/api/alert_voice_settings', {

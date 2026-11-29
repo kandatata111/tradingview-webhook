@@ -117,6 +117,11 @@ DEFAULT_ALERT_VOICE_SETTINGS = {
     'combo_enabled_pairs': {},
     'combo_enabled_tfs': {},
     'combo_voice_name': '',      # そろった時の声(空=ダウ転換と同じ声)
+    # ---- 雲交差に厚みの条件(2026-11-30): ONのときは交差の時点ではなく、交差してから短期雲の厚み(%)が初めて足ごとの基準に届いた時に1回だけ知らせる ----
+    'cloud_th_on': False,
+    'cloud_th': {'5': 0.03, '15': 0.06, '60': 0.10, '240': 0.22},
+    'cloud_th_template_up': '{pair}、{tf}、雲の厚みが条件を満たしました、上昇です。{pair}',
+    'cloud_th_template_down': '{pair}、{tf}、雲の厚みが条件を満たしました、下降です。{pair}',
 }
 
 
@@ -137,6 +142,7 @@ PAIR_JP = {
     'USDJPY': 'ドル円', 'EURJPY': 'ユーロ円', 'GBPJPY': 'ポンド円', 'AUDJPY': 'オージー円',
     'EURUSD': 'ユーロドル', 'GBPUSD': 'ポンドドル', 'AUDUSD': 'オージードル',
     'EURGBP': 'ユーロポンド', 'EURAUD': 'ユーロオージー', 'GBPAUD': 'ポンドオージー',
+    'USDCHF': 'ドルスイス',   # 2026-11-18追加
 }
 TF_JP = {'1': '1分', '5': '5分', '15': '15分', '60': '1時間', '240': '4時間'}
 
@@ -1375,6 +1381,10 @@ def api_angle_push():
     now_iso = datetime.utcnow().isoformat()
     cloud_fired = []
     now_ms = int(datetime.utcnow().timestamp() * 1000)
+    try:   # 雲交差に厚みの条件(2026-11-30)
+        _vs = _load_alert_voice_settings(); th_on = bool(_vs.get('cloud_th_on')); th_map = dict(DEFAULT_ALERT_VOICE_SETTINGS['cloud_th']); th_map.update(_vs.get('cloud_th') or {})
+    except Exception:      # noqa
+        th_on, th_map = False, {}
     with _angle_lock:
         for it in items:
             pair = it.get('pair')
@@ -1387,9 +1397,23 @@ def api_angle_push():
             try:
                 ex = _angle_data.get(pair, {}).get(tf) or {}
                 nc, nt, oc, ot = it.get('cloud'), it.get('cloud_t'), ex.get('cloud'), ex.get('cloud_t')
-                if (nc in ('GC', 'DC') and oc in ('GC', 'DC') and nc != oc and nt and ot and int(nt) > int(ot)
-                        and now_ms - (int(nt) + TF_MS.get(str(tf), 300000)) <= max(600000, TF_MS.get(str(tf), 300000))):
-                    cloud_fired.append({'pair': pair, 'tf': str(tf), 'direction': 'up' if nc == 'GC' else 'down', 'cross_t': int(nt)})
+                new_cross = (nc in ('GC', 'DC') and oc in ('GC', 'DC') and nc != oc and nt and ot and int(nt) > int(ot)
+                             and now_ms - (int(nt) + TF_MS.get(str(tf), 300000)) <= max(600000, TF_MS.get(str(tf), 300000)))
+                if not th_on:
+                    if new_cross:
+                        cloud_fired.append({'pair': pair, 'tf': str(tf), 'direction': 'up' if nc == 'GC' else 'down', 'cross_t': int(nt)})
+                else:
+                    # 厚みの条件ON(2026-11-30): 交差してから、厚みが初めて基準に届いた時に1回だけ(同じ交差=同じcloud_tでは2回鳴らさない)。
+                    # 前回の受信から10分以内の値と比べて「基準未満→以上」になった時、または交差した直後に初めて受け取った値がもう基準以上の時だけ。
+                    # サーバーが眠って起き直した直後(前回の値が古い)は鳴らさない(二重に鳴らさないため。1回鳴らし損ねることはある)
+                    thv, thr = it.get('cloud_th'), th_map.get(str(tf))
+                    fresh = False
+                    try: fresh = (datetime.utcnow() - datetime.fromisoformat(ex.get('updated_at'))).total_seconds() <= 600
+                    except Exception: fresh = False      # noqa
+                    if (nc in ('GC', 'DC') and nt and thv is not None and thr and float(thv) >= float(thr) and fresh
+                            and ex.get('th_fired_t') != nt
+                            and ((ot == nt and ex.get('cloud_th') is not None and float(ex.get('cloud_th')) < float(thr)) or new_cross)):
+                        cloud_fired.append({'pair': pair, 'tf': str(tf), 'direction': 'up' if nc == 'GC' else 'down', 'cross_t': int(nt), 'th': True, 'thick': float(thv)})
             except Exception as _e:     # noqa  検出で失敗しても角度の更新は続ける
                 print(f'[CLOUD_ALERT] 検出エラー(継続します): {_e}')
             # direction(ヒートマップの矢印・色の向き)は、TradingViewの確定ダウ転換(/api/zigzag_alert)
@@ -1408,6 +1432,9 @@ def api_angle_push():
                 'pc_direction': it.get('direction'),
                 'cloud': it.get('cloud'),  # 短期の雲 GC/DC (ヒートマップの丸用 2026-10-18追加)
                 'cloud_t': it.get('cloud_t'),  # 交差が起きた足の時刻(UTCミリ秒) 2026-10-21追加
+                'cloud_th': it.get('cloud_th'),  # 短期雲の厚み(%) 2026-11-30追加
+                # th_fired_t: 厚みの条件を満たして知らせた交差(cloud_t)。同じ交差で2回鳴らさない・「ダウ転換+雲交差」の判定用(2026-11-30)
+                'th_fired_t': (it.get('cloud_t') if any(c['pair'] == pair and c['tf'] == str(tf) and c.get('th') for c in cloud_fired) else existing.get('th_fired_t')),
                 'updated_at': now_iso,  # angle(角度)がこの時刻に更新された、という意味
             }
         snapshot = {k: dict(v) for k, v in _angle_data.items()}
@@ -1424,7 +1451,7 @@ def api_angle_push():
         with _dow_alert_lock:
             for c in cloud_fired:
                 pair_jp = PAIR_JP.get(c['pair'], c['pair']); tf_jp = TF_JP.get(c['tf'], c['tf'])
-                c.update({'kind': 'cloud', 'text': f"{pair_jp}、{tf_jp}、雲交差、{'上昇' if c['direction'] == 'up' else '下降'}です。{pair_jp}",
+                c.update({'kind': 'cloud', 'text': (f"{pair_jp}、{tf_jp}、雲の厚みが条件を満たしました、{'上昇' if c['direction'] == 'up' else '下降'}です。{pair_jp}" if c.get('th') else f"{pair_jp}、{tf_jp}、雲交差、{'上昇' if c['direction'] == 'up' else '下降'}です。{pair_jp}"),
                           'time': datetime.now(jst).strftime('%H:%M:%S'), 'received_at': now_iso})
                 _cloud_alert_history.insert(0, c)
             del _cloud_alert_history[CLOUD_ALERT_HISTORY_MAX:]
