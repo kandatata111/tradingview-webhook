@@ -67,6 +67,19 @@
   .stRow>.stBars{grid-column:3;width:120px;align-self:end;position:relative;z-index:1}
   #stackCard.nobars .stBars{display:none}
   .stRow>.stBars .vBarCell{padding:0}
+  /* 縦積み型 案A(2026-11-30): 足ごとに1つの枠(ダウと雲を横に並べる)・色の地は白抜き文字・[ ]を上下でそろえる・時間の名前は箱の中 */
+  #stackWrap{width:max-content;max-width:100%}   /* 箱の幅は中身に合わせて詰める(一番長い行にそろう) */
+  .stRow{column-gap:5px;grid-template-columns:minmax(18px,auto) minmax(0,1fr) auto}
+  .stRow>.stBg{grid-column:1 / span 2;margin:-4px -6px -6px -5px}
+  .sfr{display:flex;gap:3px;border:1.5px solid rgba(255,255,255,0.55);border-radius:9px;padding:3px}
+  [data-theme="light"] .sfr{border-color:rgba(99,102,241,0.45)}
+  .sb{display:flex;align-items:center;justify-content:flex-start;border-radius:6px;padding:2px 6px;box-shadow:none;font-size:var(--hm-font-size);font-weight:700;line-height:1.2;color:#fff;text-shadow:0 1px 1px rgba(0,0,0,0.35);white-space:nowrap;text-align:left}
+  .sfr .cstrip.sb{flex:1;border-radius:6px}
+  .sb .k{display:inline-block;text-align:right;padding-right:3px}.sb.hm .k{min-width:1em}.sb.cstrip .k{min-width:1.6em}
+  .sb .ang{margin-left:2px}
+  .sb .t{display:inline-block;text-align:right;min-width:4.7em;font-variant-numeric:tabular-nums}.sb.bars .t{min-width:1.3em}
+  .sb .th{padding-left:5px;font-variant-numeric:tabular-nums}
+  .sb.sbu{background:#2f7bff}.sb.sbd{background:#ff4d3d}.sb.sbm{background:#ffeb3b;color:#222;text-shadow:none}
   .cstrip.solo{border-radius:8px;text-shadow:0 1px 2px rgba(0,0,0,.6)}
   .cstrip.solo.cs-gc{background:#2f7bff}
   .cstrip.solo.cs-dc{background:#ff4d3d}
@@ -588,6 +601,31 @@ function drawPairBoxes(){
   }
 }
 window.addEventListener('resize', () => requestAnimationFrame(drawPairBoxes));
+// 縦積み型のセル(2026-11-30 案A): 同じ足のダウと雲を1つの枠に横に並べる。色の地(上昇=青/下降=赤)を時間・%まで広げて白抜き文字。
+//  [ と ] は時間の欄の幅を一定にして上下でそろえる(時間は右寄せ)。厚み%は基準に届いたら太字。しま模様なし
+function stackCellMarkup(pair, tf, d, attrs, blinking){
+  const vs = viewSel(), ela = voiceSettings.bars_display === 'elapsed', tcls = ela ? '' : ' bars';
+  const tm = info => { if (!info) return ''; return ela ? (formatElapsedDHM(info, tf) || '') : String(info.bars).padStart(2, '0'); };
+  const band = (cls, k, t, extra) => `<div class="${cls} sb${tcls}" ${attrs}><span class="k">${k}</span><span class="o">[</span><span class="t">${t}</span><span class="o">]</span>${extra || ''}</div>`;
+  let dw = '', cl = '';
+  if (vs !== 'cloud') {
+    const up = d.direction === 'up';
+    const ang = (barsVisible && d.angle !== null && d.angle !== undefined) ? `<span class="ang">${Math.abs(Math.round(d.angle))}</span>` : '';
+    const mis = ang && isDirAngleMismatch(d.direction, d.angle);   // 向きと角度が食い違う時は今と同じ黄色
+    dw = band(`hm focus${blinking ? ' alerting' : ''} ${mis ? 'sbm' : (up ? 'sbu' : 'sbd')}`, (up ? '▲' : '▼') + ang, tm(dowInfo(d, tf)));
+  }
+  if (vs !== 'dow' && tf !== '1' && (d.cloud === 'GC' || d.cloud === 'DC')) {
+    let th = '';
+    if (voiceSettings.cloud_th_show !== false && d.cloud_th !== null && d.cloud_th !== undefined && !isNaN(Number(d.cloud_th))) {
+      const thr = Number(Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {})[tf]), v = Number(d.cloud_th);
+      const hit = (thr > 0 && v >= thr) || (d.th_fired_t && d.th_fired_t === d.cloud_t);
+      th = `<span class="th" style="font-weight:${hit ? 800 : 400}">${v.toFixed(2)}%</span>`;
+    }
+    cl = band(`cstrip${activeCloudAlerts[cellKey(pair, tf)] ? ' alerting' : ''} ${d.cloud === 'GC' ? 'sbu' : 'sbd'}`, d.cloud, tm(cloudInfo(d, tf)), th);
+  }
+  if (!dw && !cl) return `<div class="hm na" ${attrs}>--</div>`;
+  return `<div class="sfr">${dw}${cl}</div>`;
+}
 function heatCellMarkup(pair, tf){
   const d = effectiveCell((angleData[pair] || {})[tf]);
   const blinking = !!activeAlerts[cellKey(pair, tf)];
@@ -596,6 +634,7 @@ function heatCellMarkup(pair, tf){
   if (!d || (d.direction === null || d.direction === undefined)) {
     return `<div class="hm na" ${attrs}>--</div>`;
   }
+  if (layoutMode === 'stack') return stackCellMarkup(pair, tf, d, attrs, blinking);   // 縦積み型は新しいデザイン(2026-11-30)
   const arrow = d.direction === 'up' ? '▲' : (d.direction === 'down' ? '▼' : '-');
   // 経過バー数・経過時間は、同じ「ダウ転換の足」から求める(dowInfo)。土日は数えない。
   const info = dowInfo(d, tf);
