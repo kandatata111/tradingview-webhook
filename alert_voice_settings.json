@@ -17,10 +17,11 @@
     "GBPUSD": false
   },
   "visible_tfs": {
-    "1": false
+    "1": false,
+    "240": false
   },
   "voice_name": "Microsoft 七海 Online (Natural) - Japanese (Japan)",
-  "hm_font_size": 12,
+  "hm_font_size": 11,
   "cloud_template_up": "{pair}、{tf}、交差、上昇。{pair}",
   "cloud_template_down": "{pair}、{tf}、交差、下降。{pair}",
   "cloud_enabled_pairs": {
@@ -68,6 +69,15 @@
     "240": false
   },
   "combo_voice_name": "Microsoft 七海 Online (Natural) - Japanese (Japan)",
+  "cloud_th_on": true,
+  "cloud_th": {
+    "5": 0.03,
+    "15": 0.06,
+    "60": 0.1,
+    "240": 0.22
+  },
+  "cloud_th_template_up": "{pair}、{tf}、雲の厚みが条件を満たしました、上昇です。{pair}",
+  "cloud_th_template_down": "{pair}、{tf}、雲の厚みが条件を満たしました、下降です。{pair}",
   "bars_display": "elapsed",
   "pair_order": [
     "GBPUSD",
@@ -103,5 +113,5 @@
       "down": "全てのダウがそろいました、下降です。{pair}"
     }
   },
-  "cloud_dot": "cloud"
+  "cloud_dot": "both"
 }
