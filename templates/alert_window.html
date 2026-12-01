@@ -80,6 +80,7 @@
   .sb .k{display:inline-block;text-align:right;padding-right:3px}.sb.hm .k{min-width:1em}.sb.cstrip .k{min-width:1.6em}
   .sb .ang{margin-left:2px}
   .sb .t{display:inline-block;text-align:right;min-width:4.7em;font-variant-numeric:tabular-nums}.sb.sbn .t{min-width:1.3em}   /* バー数表示。.bars は角度グラフの箱の名前と重なるので使わない(2026-12-01) */
+  .sb .tt{display:inline-block;text-align:right;font-variant-numeric:tabular-nums}.sb .tto{margin-left:4px}
   .sb .th{padding-left:5px;font-variant-numeric:tabular-nums}
   /* 縦積み型の角度(2026-12-01): 足の行ごとの横のメモリバー。左端=0・長さ=角度の大きさ・色=プラス青/マイナス赤。太さは札と同じ */
   .stRow>.stBars.stHB{grid-column:3;width:auto;align-self:stretch;display:flex;align-items:stretch;gap:4px;margin-left:8px;cursor:pointer}
@@ -238,7 +239,8 @@
     </div>
     <div class="stab" data-tab="view">
       <div class="srow"><span class="slbl">文字サイズ</span><span class="hmFontSizeRow"><select id="hmFontSizeSelect"></select></span>
-        <span class="slbl" style="margin-left:12px">経過<span class="qm" title="ダウ転換・雲交差からの経過の表示(バー数 / 経過時間 DD/hh/mm)">?</span></span><span class="hmFontSizeRow"><select id="barsDisplaySelect"><option value="bars">バー数</option><option value="elapsed">経過時間</option></select></span></div>
+        <span class="slbl" style="margin-left:12px">経過<span class="qm" title="ダウ転換・雲交差からの経過の表示(バー数 / 経過時間 DD/hh/mm)">?</span></span><span class="hmFontSizeRow"><select id="barsDisplaySelect"><option value="bars">バー数</option><option value="elapsed">経過時間</option></select></span>
+        <span class="slbl" style="margin-left:12px">経過を出す<span class="qm" title="縦積み型で、それぞれの経過([ ]の中)を出すかどうか。ダウ転換=▲▼の札 / 雲交差=GC・DCの札 / 雲の厚み=済の右">?</span></span><label style="white-space:nowrap"><input type="checkbox" class="elaShowChk" data-k="dow">ダウ転換</label> <label style="white-space:nowrap"><input type="checkbox" class="elaShowChk" data-k="cloud">雲交差</label> <label style="white-space:nowrap"><input type="checkbox" class="elaShowChk" data-k="th">雲の厚み</label></div>
       <div class="srow"><span class="slbl">表示選択<span class="qm" title="ヒートマップに出すもの。ダウ転換(▲▼のセル)・雲交差(GC/DCの帯)・両方">?</span></span><span class="hmFontSizeRow"><select id="cloudDotSelect"><option value="both">両方表示</option><option value="dow">ダウ転換のみ表示</option><option value="cloud">雲交差のみ表示</option></select></span>
         <span class="slbl" style="margin-left:12px">雲の厚み<span class="qm" title="雲交差の帯の経過の右に、短期雲の今の厚み(%)を出します。雲交差タブの厚みの基準に届いている時は太字">?</span></span><span class="hmFontSizeRow"><select id="cloudThShowSelect"><option value="1">表示</option><option value="0">非表示</option></select></span></div>
       <div class="srow"><span class="slbl">表示ペア<span class="qm" title="チェックを外すと、その通貨ペアのヒートマップ・角度グラフを非表示にします">?</span></span><div class="chipGrid" id="visiblePairGrid"></div></div>
@@ -538,6 +540,14 @@ function cloudInfo(d, tf){
   const origin = snapBarStartMs(t, tfMin);
   return { origin: origin, bars: Math.max(0, Math.floor(tradingMsBetween(origin, now) / step) - missingDailyBreakBars(origin, now, tfMin)) };
 }
+// 雲の厚みが設定に初めて届いた足からの経過(cloudInfoと同じ数え方。届いた足の始まりから数える 2026-12-01)
+function thInfo(d, tf){
+  const h = thHitOf(d, tf); if (!h) return null;
+  const tfMin = Number(tf), step = tfMin * 60000, now = Date.now(), origin = snapBarStartMs(Number(h[0]) - step, tfMin);
+  return { origin: origin, bars: Math.max(0, Math.floor(tradingMsBetween(origin, now) / step) - missingDailyBreakBars(origin, now, tfMin)) };
+}
+// 経過の表示/非表示(画面の「表示」タブ)。未設定は表示
+function elaShow(){ const e = voiceSettings.elapsed_show || {}; return { dow: e.dow !== false, cloud: e.cloud !== false, th: e.th !== false }; }
 // 5分足は毎日ニューヨーク16:55と17:00の足(2本)がTradingViewに無い(月曜の開始直後は17:00の1本)。その本数を返す(15分足以上は欠けない)。
 function missingDailyBreakBars(originMs, nowMs, tfMin){
   if (Number(tfMin) !== 5) return 0;
@@ -615,20 +625,22 @@ window.addEventListener('resize', () => requestAnimationFrame(drawPairBoxes));
 function stackCellMarkup(pair, tf, d, attrs, blinking){
   const vs = viewSel(), ela = voiceSettings.bars_display === 'elapsed', tcls = ela ? '' : ' sbn';
   const tm = info => { if (!info) return ''; return ela ? (formatElapsedDHM(info, tf) || '') : String(info.bars).padStart(2, '0'); };
-  const band = (cls, k, t, extra) => `<div class="${cls} sb${tcls}" ${attrs}><span class="k">${k}</span><span class="o">[</span><span class="t">${t}</span><span class="o">]</span>${extra || ''}</div>`;
+  const es = elaShow();   // 経過の表示/非表示(ダウ転換・雲交差・雲の厚み 別々 2026-12-01)
+  const band = (cls, k, t, extra, on) => `<div class="${cls} sb${tcls}" ${attrs}><span class="k">${k}</span>${on ? `<span class="o">[</span><span class="t">${t}</span><span class="o">]</span>` : ''}${extra || ''}</div>`;
   let dw = '', cl = '';
   if (vs !== 'cloud') {
     const up = d.direction === 'up';
-    dw = band(`hm focus${blinking ? ' alerting' : ''} ${up ? 'sbu' : 'sbd'}`, up ? '▲' : '▼', tm(dowInfo(d, tf)));   // 角度の数字と黄色の地は出さない(角度は右のメモリバーだけ 2026-12-01)
+    dw = band(`hm focus${blinking ? ' alerting' : ''} ${up ? 'sbu' : 'sbd'}`, up ? '▲' : '▼', tm(dowInfo(d, tf)), '', es.dow);   // 角度の数字と黄色の地は出さない(角度は右のメモリバーだけ 2026-12-01)
   }
   if (vs !== 'dow' && tf !== '1' && (d.cloud === 'GC' || d.cloud === 'DC')) {
     let th = '';
     if (voiceSettings.cloud_th_show !== false && d.cloud_th !== null && d.cloud_th !== undefined && !isNaN(Number(d.cloud_th))) {
       const thr = Number(Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {})[tf]), v = Number(d.cloud_th);
       const hit = !!thHitOf(d, tf) || (thr > 0 && v >= thr) || (d.th_fired_t && d.th_fired_t === d.cloud_t);
-      th = `<span class="th">${v.toFixed(2)}%</span><span class="tj ${hit ? 'ok' : 'ng'}" data-pair="${pair}" data-tf="${tf}">${hit ? '済' : '未'}</span>`;   // 設定の厚みに届いたか: 済=白い札 / 未=白い枠(2026-12-01 案B・影なし。太字での区別はやめた)
+      th = `<span class="th">${v.toFixed(2)}%</span><span class="tj ${hit ? 'ok' : 'ng'}" data-pair="${pair}" data-tf="${tf}">${hit ? '済' : '未'}</span>`;
+      const ti = (hit && es.th) ? thInfo(d, tf) : null; if (ti) th += `<span class="o tto">[</span><span class="tt">${tm(ti)}</span><span class="o">]</span>`;   // 済の右: 厚みが届いた足からの経過(ダウ転換・雲交差と同じ数え方)   // 設定の厚みに届いたか: 済=白い札 / 未=白い枠(2026-12-01 案B・影なし。太字での区別はやめた)
     }
-    cl = band(`cstrip${activeCloudAlerts[cellKey(pair, tf)] ? ' alerting' : ''} ${d.cloud === 'GC' ? 'sbu' : 'sbd'}`, d.cloud, tm(cloudInfo(d, tf)), th);
+    cl = band(`cstrip${activeCloudAlerts[cellKey(pair, tf)] ? ' alerting' : ''} ${d.cloud === 'GC' ? 'sbu' : 'sbd'}`, d.cloud, tm(cloudInfo(d, tf)), th, es.cloud);
   }
   if (!dw && !cl) return `<div class="hm na" ${attrs}>--</div>`;
   return `<div class="sfr">${dw}${cl}</div>`;
@@ -898,6 +910,7 @@ function alignStack(){
   const fit = els => { els.forEach(e => e.style.minWidth = ''); const m = Math.max(0, ...els.map(e => e.getBoundingClientRect().width)); els.forEach(e => e.style.minWidth = Math.ceil(m) + 'px'); };
   fit([...W.querySelectorAll('.sfr > .hm.sb .t')]);
   fit([...W.querySelectorAll('.sfr > .cstrip.sb .t')]);
+  fit([...W.querySelectorAll('.sfr > .cstrip.sb .tt')]);
   fit([...W.querySelectorAll('.sfr > .hm.sb')]);
 }
 
@@ -1338,6 +1351,7 @@ function renderSettingsPanel(){
   $('barsDisplaySelect').value = voiceSettings.bars_display === 'elapsed' ? 'elapsed' : 'bars';
   $('cloudDotSelect').value = viewSel();
   $('cloudThShowSelect').value = voiceSettings.cloud_th_show === false ? '0' : '1';
+  { const es = elaShow(); document.querySelectorAll('.elaShowChk').forEach(c => { c.checked = es[c.dataset.k]; }); }
 
   const mk = (kind, key, label, on) =>
     `<label class="toggleChip${on ? ' on' : ''}" data-kind="${kind}" data-key="${key}"><input type="checkbox" ${on ? 'checked' : ''}>${label}</label>`;
@@ -1396,6 +1410,10 @@ $('cloudDotSelect').addEventListener('change', () => {
   voiceSettings.cloud_dot = $('cloudDotSelect').value;
   renderAll();
 });
+document.querySelectorAll('.elaShowChk').forEach(c => c.addEventListener('change', () => {
+  voiceSettings.elapsed_show = Object.assign({}, voiceSettings.elapsed_show || {}, { [c.dataset.k]: c.checked });
+  renderAll();
+}));
 $('cloudThShowSelect').addEventListener('change', () => {
   voiceSettings.cloud_th_show = $('cloudThShowSelect').value === '1';
   renderAll();
