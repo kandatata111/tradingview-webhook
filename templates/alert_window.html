@@ -66,6 +66,8 @@
   .stRow>.stLbl{grid-column:1;display:flex;align-items:center;justify-content:flex-start;color:var(--text-dim);font-size:11px;font-weight:600}
   .stRow>.stBars{grid-column:3;width:120px;align-self:end;position:relative;z-index:1}
   #stackCard.nobars .stBars{display:none}
+  body.lstack .wrap{padding-left:6px;padding-right:6px}   /* 縦積み型: 黒い背景と白い大枠の間を詰める(2026-12-01) */
+  body.lstack #stackCard{padding-left:9px !important;padding-right:6px !important}
   .stRow>.stBars .vBarCell{padding:0}
   /* 縦積み型 案A(2026-11-30): 足ごとに1つの枠(ダウと雲を横に並べる)・色の地は白抜き文字・[ ]を上下でそろえる・時間の名前は箱の中 */
   #stackWrap{width:max-content;max-width:100%}   /* 箱の幅は中身に合わせて詰める(一番長い行にそろう) */
@@ -1247,6 +1249,7 @@ function setLayoutVisibility(mode){
   $('horizCard').style.display = mode === 'horizontal' ? '' : 'none';
   $('vertCard').style.display = mode === 'vertical' ? '' : 'none';
   $('stackCard').style.display = mode === 'stack' ? 'flex' : 'none';
+  document.body.classList.toggle('lstack', mode === 'stack');   // 縦積み型は左右の余白を詰める(2026-12-01)
   $('layoutBtn').textContent = mode === 'stack' ? '📐 縦積み型' : (mode === 'vertical' ? '📐 縦型' : '📐 横型');
 }
 (function initLayout(){
