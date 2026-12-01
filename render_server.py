@@ -1433,6 +1433,7 @@ def api_angle_push():
                 'cloud': it.get('cloud'),  # 短期の雲 GC/DC (ヒートマップの丸用 2026-10-18追加)
                 'cloud_t': it.get('cloud_t'),  # 交差が起きた足の時刻(UTCミリ秒) 2026-10-21追加
                 'cloud_th': it.get('cloud_th'),  # 短期雲の厚み(%) 2026-11-30追加
+                'th_rec': it.get('th_rec'),  # 交差からの厚みが一番厚い値を超えた足の[確定時刻,厚み%]の一覧(済の日時の表示用 2026-12-01)
                 # th_fired_t: 厚みの条件を満たして知らせた交差(cloud_t)。同じ交差で2回鳴らさない・「ダウ転換+雲交差」の判定用(2026-11-30)
                 'th_fired_t': (it.get('cloud_t') if any(c['pair'] == pair and c['tf'] == str(tf) and c.get('th') for c in cloud_fired) else existing.get('th_fired_t')),
                 'updated_at': now_iso,  # angle(角度)がこの時刻に更新された、という意味
@@ -1544,7 +1545,7 @@ def api_dow_alert_history_by_cell():
         return jsonify({k: list(v) for k, v in _dow_alert_history_by_cell.items()})
 
 
-_CLOUD_KEEP = ('cloud', 'cloud_t', 'cloud_th', 'th_fired_t')   # ダウ転換で札を作り直しても残す雲の値(PCから送られてくるもの 2026-12-01)
+_CLOUD_KEEP = ('cloud', 'cloud_t', 'cloud_th', 'th_fired_t', 'th_rec')   # ダウ転換で札を作り直しても残す雲の値(PCから送られてくるもの 2026-12-01)
 
 
 @app.route('/api/resync_from_history', methods=['POST'])
@@ -1597,6 +1598,7 @@ def api_resync_from_history():
                 'cloud_t': existing.get('cloud_t'),
                 'cloud_th': existing.get('cloud_th'),        # 雲の厚み・厚みの条件を満たした交差も消さずに残す(2026-12-01)
                 'th_fired_t': existing.get('th_fired_t'),
+                'th_rec': existing.get('th_rec'),
                 'updated_at': existing.get('updated_at'),
             }
             updated.append({'pair': pair, 'tf': tf, 'direction': info['direction']})

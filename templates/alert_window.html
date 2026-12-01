@@ -625,8 +625,8 @@ function stackCellMarkup(pair, tf, d, attrs, blinking){
     let th = '';
     if (voiceSettings.cloud_th_show !== false && d.cloud_th !== null && d.cloud_th !== undefined && !isNaN(Number(d.cloud_th))) {
       const thr = Number(Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {})[tf]), v = Number(d.cloud_th);
-      const hit = (thr > 0 && v >= thr) || (d.th_fired_t && d.th_fired_t === d.cloud_t);
-      th = `<span class="th">${v.toFixed(2)}%</span><span class="tj ${hit ? 'ok' : 'ng'}">${hit ? '済' : '未'}</span>`;   // 設定の厚みに届いたか: 済=白い札 / 未=白い枠(2026-12-01 案B・影なし。太字での区別はやめた)
+      const hit = !!thHitOf(d, tf) || (thr > 0 && v >= thr) || (d.th_fired_t && d.th_fired_t === d.cloud_t);
+      th = `<span class="th">${v.toFixed(2)}%</span><span class="tj ${hit ? 'ok' : 'ng'}" data-pair="${pair}" data-tf="${tf}">${hit ? '済' : '未'}</span>`;   // 設定の厚みに届いたか: 済=白い札 / 未=白い枠(2026-12-01 案B・影なし。太字での区別はやめた)
     }
     cl = band(`cstrip${activeCloudAlerts[cellKey(pair, tf)] ? ' alerting' : ''} ${d.cloud === 'GC' ? 'sbu' : 'sbd'}`, d.cloud, tm(cloudInfo(d, tf)), th);
   }
@@ -746,7 +746,22 @@ function renderMatrix(){
 
 // ヒートマップのセルを左クリックすると、いつ更新されたかを表示する(横型・縦型共通)。
 // 点滅中(アラーム通知中)のセルは、表示と同時に点滅も解除する(従来通りの動作)。
+// 厚みの条件に初めて届いた足 [確定時刻, 厚み%](PCが送る th_rec から探す 2026-12-01)。無ければ null
+function thHitOf(d, tf){
+  const thr = Number(Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {})[tf]);
+  if (!d || !(thr > 0) || !Array.isArray(d.th_rec)) return null;
+  return d.th_rec.find(x => Array.isArray(x) && Number(x[1]) >= thr) || null;
+}
+function onThClick(tj){   // 済/未をクリック: 厚みの条件を満たした日時(ダウ転換の日時と同じ出し方)
+  const pair = tj.dataset.pair, tf = tj.dataset.tf, d = (angleData[pair] || {})[tf] || {};
+  const label = `${PAIR_JP[pair] || pair} ${TF_JP_BAR[tf] || tf}`, thr = Number(Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {})[tf]);
+  const h = thHitOf(d, tf), now = Number(d.cloud_th);
+  if (h) showClickInfo(`${label}: 厚み${thr.toFixed(2)}%到達 ${formatLocalDateTime(Number(h[0]))}(${Number(h[1]).toFixed(3)}%)`);
+  else if (tj.classList.contains('ok')) showClickInfo(`${label}: 厚み${thr.toFixed(2)}%到達(日時不明)`);
+  else showClickInfo(`${label}: まだ届いていません(今 ${isNaN(now) ? '-' : now.toFixed(2)}%/設定 ${thr.toFixed(2)}%)`);
+}
 function onHeatCellClick(e){
+  const tj = e.target.closest && e.target.closest('.tj'); if (tj) { onThClick(tj); return; }
   const cell = e.target.closest('.hm, .cstrip');
   if (!cell) return;
   const pair = cell.dataset.pair, tf = cell.dataset.tf;
