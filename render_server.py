@@ -1544,6 +1544,9 @@ def api_dow_alert_history_by_cell():
         return jsonify({k: list(v) for k, v in _dow_alert_history_by_cell.items()})
 
 
+_CLOUD_KEEP = ('cloud', 'cloud_t', 'cloud_th', 'th_fired_t')   # ダウ転換で札を作り直しても残す雲の値(PCから送られてくるもの 2026-12-01)
+
+
 @app.route('/api/resync_from_history', methods=['POST'])
 def api_resync_from_history():
     """サーバーが既に受信済みの発火履歴(_dow_alert_history)だけを使い、TradingViewへの
@@ -1592,6 +1595,8 @@ def api_resync_from_history():
                 'pc_direction': existing.get('pc_direction'),
                 'cloud': existing.get('cloud'),
                 'cloud_t': existing.get('cloud_t'),
+                'cloud_th': existing.get('cloud_th'),        # 雲の厚み・厚みの条件を満たした交差も消さずに残す(2026-12-01)
+                'th_fired_t': existing.get('th_fired_t'),
                 'updated_at': existing.get('updated_at'),
             }
             updated.append({'pair': pair, 'tf': tf, 'direction': info['direction']})
@@ -1733,6 +1738,7 @@ def api_zigzag_alert():
                 'direction': direction,
                 'dir_updated_at': now_iso,  # directionが実際に確定した時刻(ヒートマップの「更新時刻」表示用)
                 'updated_at': now_iso,
+                **{k: existing.get(k) for k in _CLOUD_KEEP},   # 雲(GC/DC・交差時刻・厚み・厚みを満たした交差)は消さずに残す(2026-12-01)
             }
             snapshot = {k: dict(v) for k, v in _angle_data.items()}
         _save_angle_state()
@@ -1883,6 +1889,7 @@ def api_backfill_dow_alert():
                 # fired_atが無い/解析失敗の場合のみ、やむを得ず現在時刻相当(ref_dt)にフォールバックする。
                 'dir_updated_at': ref_dt.isoformat(),
                 'updated_at': existing.get('updated_at'),
+                **{k: existing.get(k) for k in _CLOUD_KEEP},   # 雲は消さずに残す(2026-12-01)
             }
             snapshot = {k: dict(v) for k, v in _angle_data.items()}
         _save_angle_state()
