@@ -1,0 +1,1637 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ダウ雲アラート</title>
+<script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  :root{
+    --hm-font-size:15px;
+    --bg:#1a1033; --text:#ffffff; --text-dim:rgba(255,255,255,0.8); --hint:rgba(255,255,255,0.55);
+    --card-bg:linear-gradient(160deg,rgba(255,255,255,0.06),rgba(255,255,255,0.02));
+    --card-border:rgba(255,255,255,0.08);
+    --tab-bg:rgba(255,255,255,0.04); --tab-border:rgba(255,255,255,0.08);
+    --chip-bg:rgba(255,255,255,0.05); --chip-border:rgba(255,255,255,0.14);
+    --chip-on-bg:rgba(139,92,246,0.35); --chip-on-border:#8b5cf6;
+    --input-bg:rgba(255,255,255,0.06); --input-border:rgba(255,255,255,0.15);
+    --btn-bg:rgba(255,255,255,0.08); --btn-border:rgba(255,255,255,0.2);
+    --row-alt:rgba(255,255,255,0.03); --divider:rgba(255,255,255,0.1);
+  }
+  [data-theme="light"]{
+    --bg:#f0eefa; --text:#211a3a; --text-dim:rgba(33,26,58,0.75); --hint:rgba(33,26,58,0.55);
+    --card-bg:linear-gradient(160deg,#ffffff,#f6f4fc);
+    --card-border:rgba(33,26,58,0.12);
+    --tab-bg:rgba(33,26,58,0.05); --tab-border:rgba(33,26,58,0.12);
+    --chip-bg:rgba(33,26,58,0.05); --chip-border:rgba(33,26,58,0.16);
+    --chip-on-bg:rgba(139,92,246,0.18); --chip-on-border:#8b5cf6;
+    --input-bg:#ffffff; --input-border:rgba(33,26,58,0.2);
+    --btn-bg:rgba(33,26,58,0.06); --btn-border:rgba(33,26,58,0.2);
+    --row-alt:rgba(33,26,58,0.035); --divider:rgba(33,26,58,0.12);
+  }
+  body{margin:0;font-family:"BIZ UDPGothic","Meiryo","Yu Gothic UI",sans-serif;background:var(--bg);color:var(--text)}
+  .wrap{padding:16px 20px;display:flex;flex-direction:column;gap:10px;min-height:100vh}
+  button,input,select,textarea{font-family:inherit}   /* 文字が細く見えるので、太めのゴシック(BIZ UDPゴシック→メイリオ)に。ボタン・入力欄も同じ字体 2026-11-09 */
+  .hdr{display:flex;flex-direction:column;gap:2px}
+  .hdr{flex-wrap:wrap;row-gap:8px}   /* 窓が細いとき、タイトルを縦に折らず、ボタンの列を下の段に回す 2026-11-09 */
+  .hdr>div:first-child{flex-shrink:0}
+  .hdr .headerBtns{max-width:100%}   /* 細すぎるときは、ボタンの列自体も折り返す */
+  .hdr h1{font-size:19px;font-weight:700;margin:0;color:var(--text);white-space:nowrap}
+  .hdr .sub{font-size:11px;color:var(--text-dim)}
+  .tabs{display:flex;gap:8px;background:var(--tab-bg);border:1px solid var(--tab-border);border-radius:999px;padding:6px;width:fit-content;flex-wrap:wrap}
+  .tab{padding:6px 14px;border-radius:999px;font-size:12px;color:var(--text);cursor:pointer;opacity:0.6;user-select:none}
+  .tab.on{background:linear-gradient(135deg,#8b5cf6,#6366f1);opacity:1;color:#fff;box-shadow:0 4px 14px rgba(139,92,246,0.4)}
+  .card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,0.18)}
+  table{border-collapse:separate;border-spacing:2px 2px;width:100%}
+  th{text-align:center;font-weight:600;color:var(--text);font-size:11px;padding:2px}
+  /* 雲の交差の帯(ダウ転換のセルの真下)。ダーク=白地+黒文字 / ライト=暗い紫地+白文字 (2026-10-21 案D2) */
+  .hmwrap{display:flex;flex-direction:column;min-width:0}
+  .hmwrap > .hm{border-bottom-left-radius:0;border-bottom-right-radius:0}
+  .cstrip{display:flex;align-items:center;justify-content:center;white-space:pre;border-radius:0 0 8px 8px;padding:2px 4px;font-size:calc(var(--hm-font-size) * 0.85);line-height:1.2;font-weight:700;background:#ffffff;color:#111111;cursor:pointer}
+  [data-theme="light"] .cstrip{background:#3a2d63;color:#ffffff}
+  /* 通貨ペアごとの箱(案A 2026-11-09): ペアの範囲を枠で囲む。ダーク=白の枠 / ライト=紫の枠 */
+  #horizCard,#vertCard{position:relative;padding-bottom:16px!important}
+  #matrixTable,#vertGrid{position:relative;z-index:1}
+  #matrixTable{border-spacing:2px 14px}
+  #vertGrid{column-gap:14px}
+  .pband{position:absolute;z-index:0;pointer-events:none;border-radius:10px;background:rgba(139,92,246,0.12);border:2px solid rgba(255,255,255,0.85)}
+  [data-theme="light"] .pband{background:rgba(99,102,241,0.08);border-color:rgba(99,102,241,0.55)}
+  /* 雲交差のみ表示のとき(2026-11-09): 縞をやめて無地の鮮やかな青(GC)・朱(DC)。ダウ転換のセルが無いので区別の縞は不要 */
+  /* 縦積み型(2026-11-09): ペアの箱を縦に積む。左=時間の名前 / 箱(ペア名+4行) / 箱の外の右=角度グラフ */
+  #stackWrap{display:flex;flex-direction:column;gap:18px;padding:4px 2px}
+  .stRow{display:grid;grid-template-columns:26px minmax(0,1fr) auto;column-gap:8px;row-gap:3px;align-items:stretch;position:relative}
+  .stRow>.stBg{grid-column:2;margin:-4px;border-radius:10px;background:rgba(139,92,246,0.12);border:2px solid rgba(255,255,255,0.85);z-index:0;pointer-events:none}
+  [data-theme="light"] .stRow>.stBg{background:rgba(99,102,241,0.08);border-color:rgba(99,102,241,0.55)}
+  .stRow>.stCell,.stRow>.vPairHead{position:relative;z-index:1;grid-column:2;min-width:0}
+  .stRow>.stLbl{grid-column:1;display:flex;align-items:center;justify-content:flex-start;color:var(--text-dim);font-size:11px;font-weight:600}
+  .stRow>.stBars{grid-column:3;width:120px;align-self:end;position:relative;z-index:1}
+  #stackCard.nobars .stBars{display:none}
+  body.lstack .wrap{padding-left:6px;padding-right:6px}   /* 縦積み型: 黒い背景と白い大枠の間を詰める(2026-12-01) */
+  body.lstack #stackCard{padding-left:9px !important;padding-right:6px !important}
+  .stRow>.stBars .vBarCell{padding:0}
+  /* 縦積み型 案A(2026-11-30): 足ごとに1つの枠(ダウと雲を横に並べる)・色の地は白抜き文字・[ ]を上下でそろえる・時間の名前は箱の中 */
+  #stackWrap{width:max-content;max-width:100%}   /* 箱の幅は中身に合わせて詰める(一番長い行にそろう) */
+  .stRow{column-gap:5px;grid-template-columns:minmax(18px,auto) minmax(0,1fr) auto}
+  .stRow>.stBg{grid-column:1 / span 2;margin:-4px -6px -6px -5px}
+  .sfr{display:flex;gap:3px;border:1.5px solid rgba(255,255,255,0.55);border-radius:9px;padding:3px}
+  [data-theme="light"] .sfr{border-color:rgba(99,102,241,0.45)}
+  .sb{display:flex;align-items:center;justify-content:flex-start;border-radius:6px;padding:2px 6px;box-shadow:none;font-size:var(--hm-font-size);font-weight:700;line-height:1.2;color:#fff;text-shadow:0 1px 1px rgba(0,0,0,0.35);white-space:nowrap;text-align:left}
+  .sfr .cstrip.sb{flex:1;border-radius:6px}
+  .sfr > .sb{height:26px;padding-top:0;padding-bottom:0}   /* 札の高さはダウ・雲とも26pxにそろえる(表示の選び方で変わらない 2026-12-02) */
+  .sb .k{display:inline-block;text-align:right;padding-right:3px}.sb.hm .k{min-width:1em}.sb.cstrip .k{min-width:1.6em}
+  .sb .ang{margin-left:2px}
+  .sb .t{display:inline-block;text-align:right;min-width:4.7em;font-variant-numeric:tabular-nums}.sb.sbn .t{min-width:1.3em}   /* バー数表示。.bars は角度グラフの箱の名前と重なるので使わない(2026-12-01) */
+  .sb .tt{display:inline-block;text-align:right;font-variant-numeric:tabular-nums}.sb .tto{margin-left:4px}
+  .sb .th{padding-left:5px;font-variant-numeric:tabular-nums}
+  /* 縦積み型の角度(2026-12-01): 足の行ごとの横のメモリバー。左端=0・長さ=角度の大きさ・色=プラス青/マイナス赤。太さは札と同じ */
+  .stRow>.stBars.stHB{grid-column:3;width:auto;align-self:stretch;display:flex;align-items:stretch;gap:4px;margin-left:8px;cursor:pointer}
+  .stHB .hTrack{width:100px;margin:4px 0;background:rgba(255,255,255,0.20);border-radius:6px;overflow:hidden;display:flex}
+  [data-theme="light"] .stHB .hTrack{background:rgba(99,102,241,0.10)}
+  .stHB .hEla{display:flex;align-items:center;font-size:var(--hm-font-size);font-weight:700;color:var(--text);white-space:nowrap}.stHB .ta{display:inline-block;text-align:right;font-variant-numeric:tabular-nums}
+  .stHB .hFill{height:100%;border-radius:6px}
+  .stHB .hVal{min-width:2em;display:flex;align-items:center;justify-content:flex-end;font-size:var(--hm-font-size);font-weight:700;font-variant-numeric:tabular-nums;color:var(--text)}
+  .sb .tj{text-shadow:none;margin-left:5px;padding:0 4px;border-radius:4px;font-size:.9em;font-weight:800;line-height:1.25}.sb .tj.ok{background:#fff;color:#1d4ed8}.sbd .tj.ok{color:#d32f1f}.sb .tj.ng{border:1.5px solid rgba(255,255,255,.8);color:#fff;padding:0 3px}
+  .sb.sbu{background:#2f7bff}.sb.sbd{background:#ff4d3d}.sb.sbm{background:#ffeb3b;color:#222;text-shadow:none}
+  .cstrip.solo{border-radius:8px;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+  .cstrip.solo.cs-gc{background:#2f7bff}
+  .cstrip.solo.cs-dc{background:#ff4d3d}
+  /* 雲交差の帯 案E: GC=青のしま / DC=赤のしま + 文字 2026-11-09 */
+  .cstrip.cs-gc{background:repeating-linear-gradient(135deg,#2563eb 0 6px,#1d4ed8 6px 12px);color:#fff}
+  .cstrip.cs-dc{background:repeating-linear-gradient(135deg,#dc2626 0 6px,#b91c1c 6px 12px);color:#fff}
+  .cstrip.alerting{animation:hmBlink 1s ease-in-out infinite}   /* 雲交差のアラート中(帯を左クリックで解除) 2026-11-08 */
+  .cdot{display:inline-block;flex:none;width:1em;height:1em;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,0.75);margin:0 0.1em;position:relative;top:-0.03em}
+  .cgc{background:#0bd5fe}
+  .cdc{background:#ff57ea}
+  .hm{border-radius:8px;padding:5px 4px;text-align:center;font-size:var(--hm-font-size);line-height:1.2;font-weight:700;color:#ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.25);text-shadow:0 1px 3px rgba(0,0,0,0.75);cursor:pointer}
+  .hm.dim{opacity:0.4;box-shadow:none}
+  .hm.focus{outline:none;box-shadow:none}
+  .hm.na{opacity:0.25}
+  .hm.alerting{cursor:pointer;animation:hmBlink 1s ease-in-out infinite}
+  /* 縮める(ヘッダーだけ残す) 2026-11-09: 縮めた帯=小さいタイトル+⤢(戻す)。縮めている間に新しいアラートが来たら帯が点滅 */
+  #miniBtn{font-size:15px;padding:4px 9px;line-height:1;font-weight:700}
+  .miniBar{display:none}
+  body.mini .wrap{display:none}
+  body.mini{min-width:0}
+  body.mini .miniBar{display:flex;align-items:center;justify-content:flex-start;gap:6px;padding:4px 6px 4px 10px;width:fit-content;background:var(--bg);cursor:pointer;user-select:none}
+  .miniBar .mt{font-size:12px;font-weight:700;color:var(--text);white-space:nowrap}
+  .miniBar button{font-size:13px;padding:1px 6px;line-height:1.2;border-radius:8px;border:1px solid var(--btn-border);background:var(--btn-bg);color:var(--text);cursor:pointer}
+  body.mini.alerting .miniBar{animation:mbBlink 1s ease-in-out infinite}
+  @keyframes mbBlink{0%,100%{box-shadow:inset 0 0 0 0 rgba(251,191,36,0)}50%{box-shadow:inset 0 0 0 3px rgba(251,191,36,0.95);background:rgba(251,191,36,0.25)}}
+  @keyframes hmBlink{0%,100%{box-shadow:0 2px 8px rgba(0,0,0,0.25);transform:scale(1)}50%{box-shadow:0 0 0 4px rgba(251,191,36,0.95),0 2px 8px rgba(0,0,0,0.25);transform:scale(1.08)}}
+  .pairname,.vPairHead,.pairBlockName{cursor:grab}
+  .dndOver{outline:2px dashed #ffd54f;outline-offset:-2px;background:rgba(255,213,79,0.18)}
+  .dndDragging{opacity:0.45}
+  .pairname{color:var(--text);font-weight:700;font-size:12px;text-align:left;padding:0 8px 0 10px;white-space:nowrap;width:1%}   /* 左端を枠に近づける・列は文字の幅だけ 2026-11-09 */
+  .legend{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text);flex-wrap:wrap}
+  .sw{width:12px;height:12px;border-radius:4px;display:inline-block}
+  .pairBlock{display:flex;flex-direction:column;gap:2px;padding:0 4px}
+  .pairBlockName{font-size:12px;font-weight:700;color:var(--text);margin-top:0}
+  .bars{display:flex;align-items:flex-end;gap:5px;height:100px}
+  .barcol{display:flex;flex-direction:column;align-items:center;gap:2px;width:34px;cursor:pointer}
+  .track{width:100%;height:78px;display:flex;align-items:flex-end;position:relative}
+  .fill{width:100%;border-radius:4px 4px 0 0;transition:height 0.4s ease;position:relative}
+  .fillLabel{position:absolute;top:2px;left:0;right:0;text-align:center;font-size:12px;font-weight:700;color:#ffffff;text-shadow:0 1px 3px rgba(0,0,0,0.75)}
+  .tfLabel{font-size:10px;color:var(--text)}
+  .valLabel{font-size:12px;color:var(--text);font-weight:700;min-height:14px;line-height:14px}
+  .badge{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--chip-bg);color:var(--text)}
+  .histrow{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--text);padding:2px 0}
+  .histrow .t{width:68px;color:var(--text-dim);font-size:10px;flex-shrink:0}
+  .flash{animation:flash 1.2s ease-out 2}
+  @keyframes flash{0%{outline:2px solid #fbbf24}100%{outline:2px solid transparent}}
+  .headerBtns{display:flex;gap:8px;flex-shrink:0;align-items:center;flex-wrap:wrap}
+  .muteBtn,.gearBtn,.saveBtn,.testBtn,.themeBtn{background:var(--btn-bg);border:1px solid var(--btn-border);color:var(--text);border-radius:8px;padding:4px 10px;font-size:11px;cursor:pointer}
+  .muteBtn.on{background:rgba(139,92,246,0.4)}
+  .themeBtn{font-size:15px;padding:4px 8px;line-height:1}
+  .saveBtn{background:linear-gradient(135deg,#8b5cf6,#6366f1);border:none;font-weight:700;padding:7px 18px;color:#fff}
+  .settingsPanel{display:none;flex-direction:column;gap:14px;padding:14px 16px}
+  .settingsPanel.open{display:flex}
+  .settingsSection h3{font-size:12px;margin:0 0 8px 0;color:var(--text)}
+  .voiceRow{display:flex;gap:8px;align-items:flex-start;margin-bottom:8px}
+  .voiceRow textarea{flex:1;background:var(--input-bg);border:1px solid var(--input-border);border-radius:8px;color:var(--text);font-size:12px;padding:6px 8px;resize:vertical;min-height:38px;font-family:inherit}
+  .hint{font-size:10px;color:var(--hint);margin:-4px 0 8px 0}
+  .chipGrid{display:flex;flex-wrap:wrap;gap:6px}
+  .toggleChip{display:flex;align-items:center;gap:4px;font-size:11px;background:var(--chip-bg);border:1px solid var(--chip-border);border-radius:999px;padding:4px 10px;cursor:pointer;user-select:none;opacity:0.45}
+  .toggleChip.on{opacity:1;background:var(--chip-on-bg);border-color:var(--chip-on-border)}
+  .toggleChip input{accent-color:#8b5cf6}
+  .voiceSelectRow select{background:var(--input-bg);border:1px solid var(--input-border);color:var(--text);border-radius:8px;padding:6px 10px;font-size:12px;font-family:inherit}
+  .voiceSelectRow select option{color:#333333;background:#ffffff}
+  .hmFontSizeRow{display:flex;align-items:center;gap:10px}
+  .hmFontSizeRow select{background:var(--input-bg);border:1px solid var(--input-border);color:var(--text);border-radius:8px;padding:6px 10px;font-size:12px;font-family:inherit}
+  .hmFontSizeRow select option{color:#333333;background:#ffffff}
+  .settingsFooter{display:flex;justify-content:flex-end;align-items:center;gap:10px}
+  /* 個別設定のタブ(2026-11-09) */
+  .settingsPanel{gap:8px}
+  .stabs{display:flex;gap:4px;border-bottom:1px solid var(--divider);flex-wrap:wrap}
+  .stabBtn{background:transparent;border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;color:var(--text-dim);font-size:12px;font-weight:700;padding:5px 12px;cursor:pointer;font-family:inherit}
+  .stabBtn.on{background:var(--chip-on-bg);border-color:var(--chip-on-border);color:var(--text)}
+  .stab{display:none;flex-direction:column;gap:6px}
+  .stab.on{display:flex}
+  .srow{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+  .srow .chipGrid{gap:4px}
+  .slbl{width:78px;flex:none;font-size:11px;color:var(--text-dim);white-space:nowrap}
+  .tmplIn{flex:1;min-width:0;background:var(--input-bg);border:1px solid var(--input-border);border-radius:8px;color:var(--text);font-size:12px;padding:5px 8px;font-family:inherit}
+  .qm{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--chip-bg);border:1px solid var(--chip-border);color:var(--text-dim);font-size:9px;margin-left:3px;cursor:help;vertical-align:1px}
+  .sdet{border-top:1px solid var(--divider);padding-top:6px}
+  .sdetHead{font-size:12px;font-weight:700;color:var(--text);cursor:pointer;user-select:none}
+  .sdet:not(.open) .sdetHead{opacity:.8} .sdet:not(.open) > div:not(.sdetHead){display:none}
+  .sdet:not(.open) .sdetHead::first-letter{}
+  .arow{display:grid;grid-template-columns:86px 1fr auto 1fr auto;gap:4px;align-items:center;margin-top:4px}
+  .arow .toggleChip{padding:2px 8px;white-space:nowrap;justify-content:flex-start}
+  .saveStatus{font-size:11px;color:#4ade80;opacity:0;transition:opacity 0.3s}
+  .saveStatus.show{opacity:1}
+  .sectionDivider{height:1px;background:var(--divider);margin:4px 0}
+  .layoutBtn{font-size:11px}
+  .headerBtns .iconBtn{font-size:15px;padding:4px 8px;line-height:1}
+  #ackAllBtn:disabled{opacity:.35;cursor:default}   /* 点滅しているセルが無いときは薄く(2026-11-09) */
+  /* Toolメニュー(右から出る縦長のメニュー) 2026-10-21 */
+  .toolBtn{background:var(--btn-bg);border:1px solid var(--btn-border);color:var(--text);border-radius:8px;padding:1px 10px;font-size:20px;line-height:1.25;cursor:pointer}   /* ≡ だけのアイコン 2026-11-10 */
+  .toolOverlay{position:fixed;inset:0;background:rgba(0,0,0,0.35);display:none;z-index:900}
+  .toolOverlay.open{display:block}
+  .toolDrawer{position:fixed;top:0;right:0;bottom:0;width:260px;max-width:85vw;background:var(--bg);border-left:1px solid var(--card-border);box-shadow:-8px 0 24px rgba(0,0,0,0.35);transform:translateX(100%);transition:transform .18s ease;z-index:901;display:flex;flex-direction:column}
+  .toolDrawer.open{transform:translateX(0)}
+  .toolHead{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;font-size:16px;font-weight:700;border-bottom:1px solid var(--divider)}
+  .toolClose{background:transparent;border:none;color:var(--text);font-size:20px;cursor:pointer;line-height:1}
+  .toolList{display:flex;flex-direction:column}
+  .toolList button{width:100%;text-align:left;background:transparent;border:none;border-bottom:1px solid var(--divider);border-radius:0;color:var(--text);font-size:14px;font-weight:600;padding:14px 16px;cursor:pointer}
+  .toolList button:hover{background:var(--chip-bg)}
+  .toolList button.on{background:rgba(139,92,246,0.4)}
+  .toggleBtn{font-size:11px}
+  .toggleBtn.off{opacity:0.45}
+  .vGrid{display:grid;gap:3px}
+  .vRowLabel{display:flex;align-items:center;justify-content:flex-start;color:var(--text-dim);font-size:11px;font-weight:600;padding-right:0}   /* 左づめ(縦型) 2026-11-09 */
+  .vPairHead{display:flex;align-items:center;justify-content:center;color:var(--text);font-size:12px;font-weight:800;padding:2px 0 8px;white-space:nowrap}
+  .vBarCell{padding:0 7px}
+  .barcolFlex{display:flex;flex-direction:column;align-items:center;gap:2px;flex:1 1 0;min-width:0;cursor:pointer}
+  .clickInfo{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(6px);background:rgba(20,20,24,0.92);color:#ffffff;font-size:12px;font-weight:600;padding:8px 16px;border-radius:999px;box-shadow:0 4px 16px rgba(0,0,0,0.3);opacity:0;pointer-events:none;transition:opacity 0.25s ease,transform 0.25s ease;z-index:999;white-space:nowrap}
+  .clickInfo.show{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<div class="miniBar" id="miniBar" title="クリックで元の大きさに戻す"><span class="mt">ダウ雲アラート</span><button id="miniRestore" title="元の大きさに戻す">⤢</button></div>
+<div class="wrap">
+
+  <div class="hdr" style="flex-direction:row;align-items:flex-start;justify-content:space-between">
+    <div>
+      <h1>ダウ雲アラート</h1>
+    </div>
+    <div class="headerBtns">
+      <button class="gearBtn iconBtn" id="ackAllBtn" title="点滅をすべて止める(ダウ転換・雲交差)">✅</button>
+      <button class="gearBtn iconBtn" id="resyncBtn" title="再構築: サーバーが受信済みの発火履歴とPCのダウ雲チャートの状態から、ヒートマップを即座に再構築します(TradingViewへの問い合わせは行いません)">🔄</button>
+      <button class="gearBtn iconBtn" id="gearBtn" title="個別設定">⚙</button>
+      <button class="toolBtn" id="toolBtn" title="メニュー(Tool)を開く">≡</button>
+      <button class="gearBtn" id="miniBtn" title="縮める(ヘッダーだけ残す)。帯をクリックすると元の大きさに戻ります">▁</button>
+    </div>
+    <div class="toolOverlay" id="toolOverlay"></div>
+    <div class="toolDrawer" id="toolDrawer">
+      <div class="toolHead"><span>Tool</span><button class="toolClose" id="toolClose" title="閉じる">✕</button></div>
+      <div class="toolList" id="toolList">
+      <button class="themeBtn" id="themeBtn" title="ダーク/ライト切替">🌙 ダークにする</button>
+      <button class="layoutBtn" id="layoutBtn" title="レイアウト切替(横型→縦型→縦積み型)">📐 横型</button>
+      <button class="toggleBtn" id="barsToggleBtn" title="角度グラフの表示/非表示">📊 角度グラフ</button>
+      <button class="toggleBtn" id="historyToggleBtn" title="発火履歴の表示/非表示">🕒 発火履歴</button>
+      <button class="muteBtn" id="muteBtn">🔊 音声ON</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card settingsPanel" id="settingsPanel">
+    <!-- 個別設定(2026-11-09 タブに整理): 表示 / ダウ転換 / 雲交差 / ダウ転換+雲交差。保存ボタンは1つで全部のタブをまとめて保存 -->
+    <div class="stabs" id="settingsTabs">
+      <button class="stabBtn" data-tab="view">表示</button><button class="stabBtn" data-tab="dow">ダウ転換</button><button class="stabBtn" data-tab="cloud">雲交差</button><button class="stabBtn" data-tab="combo">ダウ転換+雲交差</button>
+    </div>
+    <div class="stab" data-tab="view">
+      <div class="srow"><span class="slbl">文字サイズ</span><span class="hmFontSizeRow"><select id="hmFontSizeSelect"></select></span>
+        <span class="slbl" style="margin-left:12px">経過<span class="qm" title="ダウ転換・雲交差からの経過の表示(バー数 / 経過時間 DD/hh/mm)">?</span></span><span class="hmFontSizeRow"><select id="barsDisplaySelect"><option value="bars">バー数</option><option value="elapsed">経過時間</option></select></span>
+        <span class="slbl" style="margin-left:12px">経過を出す<span class="qm" title="縦積み型で、それぞれの経過([ ]の中)を出すかどうか。ダウ転換=▲▼の札 / 雲交差=GC・DCの札 / 雲の厚み=済の右 / 角度=角度の数字の右(今の向き(+/-)が続いている経過)">?</span></span><label style="white-space:nowrap"><input type="checkbox" class="elaShowChk" data-k="dow">ダウ転換</label> <label style="white-space:nowrap"><input type="checkbox" class="elaShowChk" data-k="cloud">雲交差</label> <label style="white-space:nowrap"><input type="checkbox" class="elaShowChk" data-k="th">雲の厚み</label> <label style="white-space:nowrap"><input type="checkbox" class="elaShowChk" data-k="ang">角度</label></div>
+      <div class="srow"><span class="slbl">表示選択<span class="qm" title="ヒートマップに出すもの。ダウ転換(▲▼のセル)・雲交差(GC/DCの帯)・両方">?</span></span><span class="hmFontSizeRow"><select id="cloudDotSelect"><option value="both">両方表示</option><option value="dow">ダウ転換のみ表示</option><option value="cloud">雲交差のみ表示</option></select></span>
+        <span class="slbl" style="margin-left:12px">雲の厚み<span class="qm" title="雲交差の帯の経過の右に、短期雲の今の厚み(%)を出します。雲交差タブの厚みの基準に届いている時は太字">?</span></span><span class="hmFontSizeRow"><select id="cloudThShowSelect"><option value="1">表示</option><option value="0">非表示</option></select></span></div>
+      <div class="srow"><span class="slbl">表示ペア<span class="qm" title="チェックを外すと、その通貨ペアのヒートマップ・角度グラフを非表示にします">?</span></span><div class="chipGrid" id="visiblePairGrid"></div></div>
+      <div class="srow"><span class="slbl">表示足<span class="qm" title="チェックを外すと、その時間足のヒートマップ列・角度グラフ列を非表示にします">?</span></span><div class="chipGrid" id="visibleTfGrid"></div></div>
+    </div>
+    <div class="stab" data-tab="dow">
+      <div class="srow"><span class="chipGrid" id="dowOnGrid"></span><span class="slbl" style="width:auto;margin-left:8px">声</span><span class="voiceSelectRow"><select id="voiceSelect"></select></span></div>
+      <div class="srow"><span class="slbl">▲ 上昇<span class="qm" title="{pair}=通貨ペア名 / {tf}=時間足名 / {scope}=デイトレ・スイング(TradingViewアラート由来の時だけ入ります)">?</span></span><input class="tmplIn" id="tmplUp"><button class="testBtn" id="testUpBtn" title="テスト">▶</button></div>
+      <div class="srow"><span class="slbl">▼ 下降</span><input class="tmplIn" id="tmplDown"><button class="testBtn" id="testDownBtn" title="テスト">▶</button></div>
+      <div class="srow"><span class="slbl">ペア<span class="qm" title="チェックした通貨ペアだけ音が鳴ります">?</span></span><div class="chipGrid" id="enablePairGrid"></div></div>
+      <div class="srow"><span class="slbl">時間足<span class="qm" title="チェックした時間足だけ音が鳴ります">?</span></span><div class="chipGrid" id="enableTfGrid"></div></div>
+      <div class="sdet open"><div class="sdetHead">▼ 向きがそろった時の発声<span class="qm" title="ある時間足で起きた時に、短い足から順に各時間足の向きが全部そろったら鳴ります。一番大きい段階の声だけ鳴ります。{pair}=通貨ペア名 / {tfs}=そろった時間足">?</span></div><div id="alignSettings"></div></div>
+    </div>
+    <div class="stab" data-tab="cloud">
+      <div class="srow"><span class="chipGrid" id="cloudOnGrid"></span><span class="slbl" style="width:auto;margin-left:8px">声</span><span class="voiceSelectRow"><select id="cloudVoiceSelect"></select></span></div>
+      <div class="srow"><span class="slbl">▲ 上昇<span class="qm" title="短期雲がGC(上昇)/DC(下降)に交差した時(1分足は対象外)。{pair}=通貨ペア名 / {tf}=時間足名">?</span></span><input class="tmplIn" id="cloudTmplUp"><button class="testBtn" id="cloudTestUpBtn" title="テスト">▶</button></div>
+      <div class="srow"><span class="slbl">▼ 下降</span><input class="tmplIn" id="cloudTmplDown"><button class="testBtn" id="cloudTestDownBtn" title="テスト">▶</button></div>
+      <div class="srow"><span class="chipGrid" id="cloudThOnGrid"></span><span class="qm" title="ONにすると、交差した時点では鳴らさず、交差してから短期雲の厚み(2本の線の差÷価格×100)が初めて下の%に届いた時に1回だけ鳴らします。届かないまま次の交差になった時は鳴りません。&#10;「ダウ転換+雲交差」も、厚みが届いた雲交差とダウ転換が同じ向きの時だけになります。&#10;厚みは確定した足の終値で測ります(届いた足が終わってから鳴ります)">?</span><span id="cloudThInputs" style="display:inline-flex;gap:6px;flex-wrap:wrap;margin-left:6px"></span></div>
+      <div class="srow"><span class="slbl">▲ 厚み<span class="qm" title="厚みの条件がONの時の声。{pair}=通貨ペア名 / {tf}=時間足名">?</span></span><input class="tmplIn" id="cloudThTmplUp"><button class="testBtn" id="cloudThTestUpBtn" title="テスト">▶</button></div>
+      <div class="srow"><span class="slbl">▼ 厚み</span><input class="tmplIn" id="cloudThTmplDown"><button class="testBtn" id="cloudThTestDownBtn" title="テスト">▶</button></div>
+      <div class="srow"><span class="slbl">ペア<span class="qm" title="チェックした通貨ペアだけ音が鳴ります">?</span></span><div class="chipGrid" id="cloudEnablePairGrid"></div></div>
+      <div class="srow"><span class="slbl">時間足<span class="qm" title="チェックした時間足だけ音が鳴ります">?</span></span><div class="chipGrid" id="cloudEnableTfGrid"></div></div>
+      <div class="sdet open"><div class="sdetHead">▼ 向きがそろった時の発声<span class="qm" title="ある時間足で起きた時に、短い足から順に各時間足の向きが全部そろったら鳴ります。一番大きい段階の声だけ鳴ります。{pair}=通貨ペア名 / {tfs}=そろった時間足">?</span></div><div id="cloudAlignSettings"></div></div>
+    </div>
+    <div class="stab" data-tab="combo">
+      <div class="hint" style="margin:0 0 4px">ダウ転換か雲交差が起きた時、同じ時間足のもう片方が同じ向き(▲とGC / ▼とDC)なら、この声だけ鳴ります<span class="qm" title="この時はダウ転換・雲交差の声は鳴りません。そろった時だけ鳴らしたい場合は、ダウ転換タブ・雲交差タブの「鳴らす」をOFFにしてください">?</span></div><div class="srow"><span class="chipGrid" id="comboOnGrid"></span><span class="slbl" style="width:auto;margin-left:8px">声</span><span class="voiceSelectRow"><select id="comboVoiceSelect"></select></span></div>
+      <div class="srow"><span class="slbl">▲ 上昇<span class="qm" title="{pair}=通貨ペア名 / {tf}=時間足名">?</span></span><input class="tmplIn" id="comboTmplUp"><button class="testBtn" id="comboTestUpBtn" title="テスト">▶</button></div>
+      <div class="srow"><span class="slbl">▼ 下降</span><input class="tmplIn" id="comboTmplDown"><button class="testBtn" id="comboTestDownBtn" title="テスト">▶</button></div>
+      <div class="srow"><span class="slbl">ペア<span class="qm" title="チェックした通貨ペアだけ音が鳴ります">?</span></span><div class="chipGrid" id="comboEnablePairGrid"></div></div>
+      <div class="srow"><span class="slbl">時間足<span class="qm" title="チェックした時間足だけ音が鳴ります">?</span></span><div class="chipGrid" id="comboEnableTfGrid"></div></div>
+      
+    </div>
+    <div class="settingsFooter">
+      <span class="saveStatus" id="saveStatus">保存しました</span>
+      <button class="saveBtn" id="saveSettingsBtn">保存</button>
+    </div>
+  </div>
+
+  <div class="card" id="horizCard" style="padding:10px 14px;display:flex;flex-direction:column;gap:10px">
+    <div>
+      <table id="matrixTable">
+        <thead><tr id="matrixHeadRow"><th style="text-align:left">ペア</th></tr></thead>
+        <tbody id="matrixBody"></tbody>
+      </table>
+    </div>
+    <div class="sectionDivider" id="horizBarsDivider"></div>
+    <div id="horizBarsSection">
+      <div id="barsWrap" style="display:flex;flex-wrap:wrap;gap:4px;overflow-x:auto"></div>
+    </div>
+  </div>
+
+  <div class="card" id="vertCard" style="padding:12px 14px;display:none;flex-direction:column;gap:10px">
+    <div class="vGrid" id="vertGrid"></div>
+    <div class="sectionDivider" id="vertBarsDivider"></div>
+    <div class="vGrid" id="vertBarGrid"></div>
+  </div>
+
+  <div class="card" id="stackCard" style="padding:12px 14px;display:none;flex-direction:column;gap:10px">
+    <div id="stackWrap"></div>
+  </div>
+
+  <div class="card" id="historyCard" style="padding:8px 14px;overflow:auto;max-height:160px;display:flex;flex-direction:column;gap:4px">
+    <div style="font-size:11px;color:var(--text-dim);margin-bottom:2px">発火履歴</div>
+    <div id="histWrap"></div>
+  </div>
+
+</div>
+
+<div class="clickInfo" id="clickInfo"></div>
+
+<script>
+const PAIRS = ['USDJPY','EURJPY','GBPJPY','AUDJPY','EURUSD','GBPUSD','AUDUSD','EURGBP','EURAUD','GBPAUD','USDCHF'];   // USDCHF追加(2026-11-18)
+// 通貨ペアの並び順(ドラッグ&ドロップで変更。voiceSettings.pair_orderに保存し、どの端末でも同じ並びになる)
+function orderedPairs(){
+  const saved = Array.isArray(voiceSettings && voiceSettings.pair_order) ? voiceSettings.pair_order : [];
+  const out = saved.filter(p => PAIRS.indexOf(p) >= 0 && saved.indexOf(p) === saved.lastIndexOf(p));
+  PAIRS.forEach(p => { if (out.indexOf(p) < 0) out.push(p); });
+  return out;
+}
+let _dnd = { dragging: null };
+const PAIR_JP = {USDJPY:'ドル円',EURJPY:'ユーロ円',GBPJPY:'ポンド円',AUDJPY:'オージー円',EURUSD:'ユーロドル',GBPUSD:'ポンドドル',AUDUSD:'オージードル',EURGBP:'ユーロポンド',EURAUD:'ユーロオージー',GBPAUD:'ポンドオージー',USDCHF:'ドルスイス'};
+const TF_ALL = ['1','5','15','60','240'];   // マトリクス(ヒートマップ)の列。1分はアラームのみ(角度なし)
+const BAR_TFS = ['5','15','60','240'];      // 角度の強さ比較グラフの列(1分は角度計算が無いので対象外)
+const TF_JP = {'1':'1分','5':'5分','15':'15分','60':'1時間','240':'4時間'};
+const TF_JP_BAR = {'1':'1m','5':'5m','15':'15','60':'1h','240':'4h'};
+const MAX_ANGLE = 90;   // 棒の高さの正規化に使う上限(度)
+
+let selectedTf = 'all';   // タブUIを廃止したため常に全列を同等に強調する
+let layoutMode = 'horizontal';   // 'horizontal'=現行(ペア=行) / 'vertical'=入替(ペア=列)
+let angleData = {};     // { pair: { tf: {angle, direction, updated_at} } }
+let muted = false;
+let activeAlerts = {};   // 点滅中のセル。key="ペア_時間足"→true (セルを左クリックすると解除)
+let voiceSettings = {
+  template_up: '{pair}、{tf}、ダウ転換、上昇です。{pair}',
+  template_down: '{pair}、{tf}、ダウ転換、下降です。{pair}',
+  enabled_pairs: {},   // 省略 or true = 鳴らす。false = 鳴らさない
+  enabled_tfs: {},
+  visible_pairs: {},   // 省略 or true = 表示。false = 非表示
+  visible_tfs: {},      // 省略 or true = 表示。false = 非表示(ヒートマップの列・角度グラフの列ごと)
+  voice_name: '',
+  hm_font_size: 15,
+  cloud_dot: 'show',      // 表示選択(2026-11-09): 'show'(=両方)/'both'=両方 / 'hide'(=ダウ転換のみ)/'dow'=ダウ転換のみ / 'cloud'=雲交差のみ
+  bars_display: 'bars',   // 'bars'=バー数 / 'elapsed'=経過時間(DD/hh/mm)
+  align: {},              // 「ダウ転換の向きがそろった」発声の設定(段階ごと)。下のALIGN_LEVELSを参照
+  // 雲交差のアラート(2026-11-08): ダウ転換と同じ種類の設定を別々に持つ
+  cloud_template_up: '{pair}、{tf}、雲交差、上昇です。{pair}',
+  cloud_template_down: '{pair}、{tf}、雲交差、下降です。{pair}',
+  cloud_enabled_pairs: {},
+  cloud_enabled_tfs: {},
+  cloud_align: {},
+  cloud_voice_name: '',
+  // アラームの種類(2026-11-09): ダウ転換のみ / 雲交差のみ / ダウ転換+雲交差(同じ向きにそろった時)
+  dow_on: true, cloud_on: true, combo_on: true,
+  cloud_th_on: false, cloud_th: {'5': 0.03, '15': 0.06, '60': 0.10, '240': 0.22},   // 雲交差に厚みの条件(2026-11-30)
+  cloud_th_template_up: '{pair}、{tf}、雲の厚みが条件を満たしました、上昇です。{pair}',
+  cloud_th_template_down: '{pair}、{tf}、雲の厚みが条件を満たしました、下降です。{pair}',
+  combo_template_up: '{pair}、{tf}、ダウ転換と雲交差がそろいました、上昇です。{pair}',
+  combo_template_down: '{pair}、{tf}、ダウ転換と雲交差がそろいました、下降です。{pair}',
+  combo_enabled_pairs: {},
+  combo_enabled_tfs: {},
+  combo_voice_name: '',
+};
+function isComboEnabled(entry){
+  return voiceSettings.combo_on !== false && (voiceSettings.combo_enabled_pairs || {})[entry.pair] !== false && (voiceSettings.combo_enabled_tfs || {})[entry.tf] !== false;
+}
+function buildComboSpeechText(entry){
+  const tmpl = entry.direction === 'up' ? voiceSettings.combo_template_up : voiceSettings.combo_template_down;
+  return (tmpl || '').split('{pair}').join(PAIR_JP[entry.pair] || entry.pair).split('{tf}').join(TF_JP[entry.tf] || entry.tf);
+}
+// 同じ時間足の「もう片方」が同じ向きか(ダウ転換の時は雲を、雲交差の時はダウ転換の向きを見る)
+function comboAgrees(entry){
+  const d = ((angleData || {})[entry.pair] || {})[entry.tf];
+  if (!d) return false;
+  if (entry.kind === 'cloud') { const e = effectiveCell(d); return !!e && e.direction === entry.direction; }
+  if (voiceSettings.cloud_th_on && !(d.th_fired_t && d.th_fired_t === d.cloud_t)) return false;   // 厚みの条件ON: 今の雲で厚みが届いている時だけ「そろった」(2026-11-30)
+  return (entry.direction === 'up' && d.cloud === 'GC') || (entry.direction === 'down' && d.cloud === 'DC');
+}
+let activeCloudAlerts = {};   // 雲交差で点滅中の帯。key="ペア_時間足"→true (帯を左クリックすると解除)
+const CLOUD_TFS = ['5','15','60','240'];
+const CLOUD_TH_DEF = {'5': 0.03, '15': 0.06, '60': 0.10, '240': 0.22}, TF_SHORT = {'5': '5m', '15': '15', '60': '1h', '240': '4h'};   // 厚みの条件の初期値・画面の時間足表記(2026-11-30)
+function collectCloudTh(){ const o = Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {}); document.querySelectorAll('.cloudThIn').forEach(e => { const v = parseFloat(e.value); if (v >= 0) o[e.dataset.tf] = v; }); return o; }   // 雲交差の対象(短期雲。1分足は対象外)
+function isCloudSoundEnabled(entry){
+  return (voiceSettings.cloud_enabled_pairs || {})[entry.pair] !== false && (voiceSettings.cloud_enabled_tfs || {})[entry.tf] !== false;
+}
+function buildCloudSpeechText(entry){
+  const tmpl = entry.th ? (entry.direction === 'up' ? voiceSettings.cloud_th_template_up : voiceSettings.cloud_th_template_down) : (entry.direction === 'up' ? voiceSettings.cloud_template_up : voiceSettings.cloud_template_down);   // 厚みの条件で届いた時は厚みの声(2026-11-30)
+  return (tmpl || '').split('{pair}').join(PAIR_JP[entry.pair] || entry.pair).split('{tf}').join(TF_JP[entry.tf] || entry.tf);
+}
+
+function $(id){ return document.getElementById(id); }
+function cellKey(pair, tf){ return pair + '_' + tf; }
+function isVisible(pair){ return voiceSettings.visible_pairs[pair] !== false; }
+function isTfVisible(tf){ return voiceSettings.visible_tfs[tf] !== false; }
+function isSoundEnabled(entry){
+  return voiceSettings.enabled_pairs[entry.pair] !== false && voiceSettings.enabled_tfs[entry.tf] !== false;
+}
+
+// セルを左クリックした時に「いつ更新されたか」を表示するためのツールチップ。
+// 2.5秒で自動的に消える(常時出続けると画面が煩雑になるため)。
+// 自動では消さない。別のセルを左クリックすると内容が入れ替わり、セル以外(表の背景など)を左クリックすると消える。
+function showClickInfo(text){
+  const el = $('clickInfo');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.add('show');
+}
+function hideClickInfo(){
+  const el = $('clickInfo');
+  if (el) el.classList.remove('show');
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest && e.target.closest('.hm, .cstrip, .barcol, .barcolFlex, .stHB')) return;
+  hideClickInfo();
+});
+
+// updated_atはサーバー側がUTCで送ってくる(タイムゾーン表記無し)ので、他の箇所(経過バー数の推定)
+// と同じ方式でUTCとして解釈し、ブラウザのローカル時刻(=この画面を見ている人の時刻)に変換して
+// "MM/DD hh:mm:ss" 形式で返す。
+function formatUpdatedAt(iso){
+  if (!iso) return null;
+  const ms = Date.parse(iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z');
+  if (isNaN(ms)) return null;
+  const dt = new Date(ms);
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(dt.getMonth() + 1)}/${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
+}
+
+// 角度グラフの表示/非表示(true=表示)。非表示のときヒートマップは「ダウ転換の向きだけ」の2色・角度数値なしにする。
+let barsVisible = true, historyVisible = true;
+
+function dirColor(direction, strong){
+  if (direction === 'up') return strong ? '#047857' : '#34d399';
+  if (direction === 'down') return strong ? '#be123c' : '#fb7185';
+  return '#5c5f66';
+}
+
+// 角度グラフ専用の色付け: ダウ転換(direction)とは完全に無関係に、角度の数値そのものの符号だけで決める。
+// マイナス(下向き)=赤、プラス(上向き)=緑。色味の濃淡(strong)はdirColorと同じ基準(|角度|>=45度)を使う。
+function angleColor(angle, strong){
+  if (angle > 0) return strong ? '#047857' : '#34d399';
+  if (angle < 0) return strong ? '#be123c' : '#fb7185';
+  return '#3a3d44';
+}
+
+// ヒートマップ用: ダウ転換の向き(direction)と角度の符号が矛盾しているかどうか。
+// (上昇ダウなのに角度がマイナス / 下降ダウなのに角度がプラス)
+function isDirAngleMismatch(direction, angle){
+  if (angle === null || angle === undefined) return false;
+  if (direction === 'up' && angle < 0) return true;
+  if (direction === 'down' && angle > 0) return true;
+  return false;
+}
+
+// ---- 取引時間だけで数える(FXの休場=金曜17時〜日曜17時(ニューヨーク時間)を除く) ----
+// ニューヨーク時刻に+7時間ずらすと、取引日が月〜金の丸1日ずつになり、土日がそのまま休場日になる。
+const _DAY_MS = 86400000, _NY_SHIFT_MS = 7 * 3600000;
+const _nyFmt = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', hourCycle:'h23',
+  year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit'});
+function nyOffsetMs(ms){
+  const p = {};
+  _nyFmt.formatToParts(new Date(ms)).forEach(x => { p[x.type] = x.value; });
+  return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000;
+}
+function toShifted(ms){ return ms + nyOffsetMs(ms) + _NY_SHIFT_MS; }
+function fromShifted(s, refMs){ return s - _NY_SHIFT_MS - nyOffsetMs(refMs); }
+function _isOpenDow(dow){ return dow >= 1 && dow <= 5; }
+// ずらした時刻sまでの「取引時間」の累計(ミリ秒)。1970-01-01は木曜(=4)。
+function openMsUpTo(s){
+  const d = Math.floor(s / _DAY_MS), rem = s - d * _DAY_MS;
+  let cnt = Math.floor(d / 7) * 5;
+  for (let i = 0; i < d % 7; i++) if (_isOpenDow((4 + i) % 7)) cnt++;
+  return cnt * _DAY_MS + (_isOpenDow((4 + d % 7) % 7) ? rem : 0);
+}
+// 2つの時刻の間の取引時間(ミリ秒)
+function tradingMsBetween(aMs, bMs){
+  return Math.max(0, openMsUpTo(toShifted(bMs)) - openMsUpTo(toShifted(aMs)));
+}
+// 基準時刻から取引時間でms分さかのぼった時刻(休場の時間はとばす)
+function subtractTradingMs(anchorMs, ms){
+  let s = toShifted(anchorMs), remaining = ms;
+  for (let guard = 0; guard < 2000 && remaining > 0; guard++) {
+    const dayStart = Math.floor((s - 1) / _DAY_MS) * _DAY_MS;
+    if (!_isOpenDow(new Date(dayStart).getUTCDay())) { s = dayStart; continue; }
+    const avail = s - dayStart;
+    if (remaining <= avail) { s -= remaining; remaining = 0; } else { remaining -= avail; s = dayStart; }
+  }
+  return fromShifted(s, anchorMs);
+}
+function _parseUtcMs(iso){
+  if (!iso) return NaN;
+  return Date.parse(iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z');
+}
+// 時間足の区切り(足の開始時刻)に切り下げる。ニューヨーク17時を基準にずらした時刻で区切るので、
+// 5分足は5分刻み・15分足は15分刻み・1時間足は1時間刻み・4時間足はTradingViewと同じ4時間の区切りになる。
+function snapBarStartMs(ms, tfMin){
+  const step = Number(tfMin) * 60000;
+  return fromShifted(Math.floor(toShifted(ms) / step) * step, ms);
+}
+// 「Renderが再起動した時に全セルへ同じ時刻が入ってしまう」記録(同じ時刻が3セル以上)は、本当のダウ転換時刻ではないので使わない。
+let _staleDirTimes = new Set();
+function rebuildStaleDirTimes(){
+  const cnt = {};
+  Object.keys(angleData || {}).forEach(pair => {
+    Object.keys(angleData[pair] || {}).forEach(tf => {
+      const t = (angleData[pair][tf] || {}).dir_updated_at;
+      if (t) cnt[t] = (cnt[t] || 0) + 1;
+    });
+  });
+  _staleDirTimes = new Set(Object.keys(cnt).filter(k => cnt[k] >= 3));
+}
+// ダウ転換の足(起点)と、そこからの経過バー数を求める。土日・休場は数えない。起点は時間足の区切りに揃える。
+//  主: TradingViewのダウ転換アラートが届いた時刻(向きの矢印と同じ情報源)。アラートは足が確定した直後に届くので、その1本前の足が転換の足。
+//  予備: 上の時刻が使えない(再起動で上書きされた)ときだけ、PC側が数えたバー数(bars_elapsed)を使う。
+//  どちらも無ければ null。
+function dowInfo(d, tf){
+  const tfMin = Number(tf), step = tfMin * 60000, now = Date.now();
+  let origin = null;
+  const t = _parseUtcMs(d.dir_updated_at);
+  if (!isNaN(t) && !_staleDirTimes.has(d.dir_updated_at)) {
+    origin = subtractTradingMs(snapBarStartMs(t, tfMin), step);
+  } else if (d.bars_elapsed !== null && d.bars_elapsed !== undefined) {
+    let anchor = _parseUtcMs(d.updated_at);
+    if (isNaN(anchor)) anchor = now;
+    // PC側のバー数は「確定済みの最後の足」までを数えている。その足は区切りに揃えた時刻の1本前なので、バー数ぶんさかのぼる。
+    origin = subtractTradingMs(snapBarStartMs(anchor, tfMin), Math.max(0, Number(d.bars_elapsed)) * step);
+  } else if (!isNaN(t)) {
+    origin = snapBarStartMs(t, tfMin);
+  }
+  if (origin === null) return null;
+  return { origin: origin, bars: Math.max(0, Math.floor(tradingMsBetween(origin, now) / step) - missingDailyBreakBars(origin, now, tfMin)) };
+}
+// 雲の交差からの経過(ダウ転換のdowInfoと同じ数え方。交差が起きた足の始まりから数える)
+function cloudInfo(d, tf){
+  const tfMin = Number(tf), step = tfMin * 60000, now = Date.now();
+  const t = Number(d.cloud_t);
+  if (!d || d.cloud_t === null || d.cloud_t === undefined || isNaN(t)) return null;
+  const origin = snapBarStartMs(t, tfMin);
+  return { origin: origin, bars: Math.max(0, Math.floor(tradingMsBetween(origin, now) / step) - missingDailyBreakBars(origin, now, tfMin)) };
+}
+// 雲の厚みが設定に初めて届いた足からの経過(cloudInfoと同じ数え方。届いた足の始まりから数える 2026-12-01)
+function thInfo(d, tf){
+  const h = thHitOf(d, tf); if (!h) return null;
+  const tfMin = Number(tf), step = tfMin * 60000, now = Date.now(), origin = snapBarStartMs(Number(h[0]) - step, tfMin);
+  return { origin: origin, bars: Math.max(0, Math.floor(tradingMsBetween(origin, now) / step) - missingDailyBreakBars(origin, now, tfMin)) };
+}
+// 角度の今の向き(プラス/マイナス)が始まった足からの経過(cloudInfoと同じ数え方 2026-12-01)
+function angInfo(d, tf){
+  const t = Number(d && d.ang_t); if (!d || d.ang_t === null || d.ang_t === undefined || isNaN(t)) return null;
+  const tfMin = Number(tf), step = tfMin * 60000, now = Date.now(), origin = snapBarStartMs(t, tfMin);
+  return { origin: origin, bars: Math.max(0, Math.floor(tradingMsBetween(origin, now) / step) - missingDailyBreakBars(origin, now, tfMin)) };
+}
+// 経過の表示/非表示(画面の「表示」タブ)。未設定は表示
+function elaShow(){ const e = voiceSettings.elapsed_show || {}; return { dow: e.dow !== false, cloud: e.cloud !== false, th: e.th !== false, ang: e.ang !== false }; }
+// 5分足は毎日ニューヨーク16:55と17:00の足(2本)がTradingViewに無い(月曜の開始直後は17:00の1本)。その本数を返す(15分足以上は欠けない)。
+function missingDailyBreakBars(originMs, nowMs, tfMin){
+  if (Number(tfMin) !== 5) return 0;
+  const so = toShifted(originMs), sn = toShifted(nowMs), F = 5 * 60000;
+  let miss = 0;
+  for (let k = Math.floor(so / _DAY_MS); k <= Math.floor(sn / _DAY_MS); k++) {
+    const B = k * _DAY_MS, dow = new Date(B).getUTCDay();
+    if (!_isOpenDow(dow)) continue;
+    if (dow !== 1 && B - F > so && B - F < sn) miss++;
+    if (B > so && B < sn) miss++;
+  }
+  return miss;
+}
+function formatLocalDateTime(ms){
+  const dt = new Date(ms), pad = n => String(n).padStart(2, '0');
+  return `${pad(dt.getMonth() + 1)}/${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+}
+
+// ダウ転換からの経過時間の表示(バー数×時間足の分から求めるので、土日・休場は数えない。1日=取引24時間)。
+//  1分・5分・15分足: 「hh/mm」(例: 05h/30m)。100時間以上は3桁(例: 100h/05m)。先頭が00hのときは「00h」を透明にする(幅は残す)。
+//  1時間・4時間足   : 「DD/hh」(例: 05D/16h)。先頭が00Dのときは「00D」を透明にする(幅は残す)。
+function _hiddenZero(txt){ return `<span style="visibility:hidden">${txt}</span>`; }
+function formatElapsedDHM(info, tf){
+  if (!info) return null;
+  const tfMin = Number(tf);
+  // 経過時間は「足が確定した時刻」を0として数える(2026-10-21変更)。バー数には転換した足自身が1本目として入っているので1本引く。
+  // 例: 4時間足が今確定→00D/00h、4時間後→00D/04h。他の時間足と並べても先後がずれない。
+  const totalMin = Math.max(0, info.bars - 1) * tfMin;   // 5分足なら5分刻み、1時間足なら1時間刻み
+  const pad = n => String(n).padStart(2, '0');
+  if (tfMin <= 15) {
+    const hh = Math.floor(totalMin / 60), mm = totalMin % 60;
+    const hTxt = `${pad(hh)}h`;
+    return `${hh === 0 ? _hiddenZero(hTxt) : hTxt}/${pad(mm)}m`;
+  }
+  const totalH = Math.floor(totalMin / 60);
+  const dd = Math.floor(totalH / 24), hh = totalH % 24;
+  const dTxt = `${pad(dd)}D`;
+  return `${dd === 0 ? _hiddenZero(dTxt) : dTxt}/${pad(hh)}h`;
+}
+
+// 1セル分のヒートマップmarkupを作る共通処理(横型・縦型どちらのレイアウトからも呼ばれる)
+// TradingViewのアラート時刻が無い、または再起動で上書きされたセルは、向きもPC側(ダウ雲チャート)の結果を使う。
+// (バー数と同じ情報源にそろえるため。アラートが届いていないセルの矢印が古いままになるのを防ぐ)
+function effectiveCell(d){
+  if (!d || !d.pc_direction) return d;
+  const t = d.dir_updated_at;
+  if (!t || _staleDirTimes.has(t)) return Object.assign({}, d, { direction: d.pc_direction });
+  return d;
+}
+// 表示選択(2026-11-09): 'both'=両方 / 'dow'=ダウ転換のみ / 'cloud'=雲交差のみ。以前の値 show/hide も読める
+function viewSel(){ const v = voiceSettings.cloud_dot; return v === 'hide' || v === 'dow' ? 'dow' : (v === 'cloud' ? 'cloud' : 'both'); }
+// 通貨ペアごとの箱(案A): ペアのセル(ペア名を含む)の範囲を囲む枠を、表の後ろに描く
+function drawPairBoxes(){
+  if (layoutMode === 'stack') return;   // 縦積み型の箱は、箱そのもの(.stBg)で描く
+  const vert = layoutMode === 'vertical';
+  const card = $(vert ? 'vertCard' : 'horizCard'), inner = $(vert ? 'vertGrid' : 'matrixTable');
+  if (!card || !inner) return;
+  card.querySelectorAll('.pband').forEach(e => e.remove());
+  const cr = card.getBoundingClientRect(), PAD = 4, box = {};
+  inner.querySelectorAll('[data-pair]').forEach(e => {
+    const r = e.getBoundingClientRect(); if (!r.width) return;
+    const b = box[e.dataset.pair] || (box[e.dataset.pair] = [1e9, 1e9, -1e9, -1e9]);
+    b[0] = Math.min(b[0], r.left); b[1] = Math.min(b[1], r.top); b[2] = Math.max(b[2], r.right); b[3] = Math.max(b[3], r.bottom);
+  });
+  for (const p in box) {
+    const [x0, y0, x1, y1] = box[p], d = document.createElement('div');
+    d.className = 'pband';
+    d.style.cssText = `left:${x0 - cr.left - card.clientLeft - PAD}px;top:${y0 - cr.top - card.clientTop - PAD}px;width:${x1 - x0 + PAD * 2}px;height:${y1 - y0 + PAD * 2}px`;
+    card.appendChild(d);
+  }
+}
+window.addEventListener('resize', () => requestAnimationFrame(drawPairBoxes));
+// 縦積み型のセル(2026-11-30 案A): 同じ足のダウと雲を1つの枠に横に並べる。色の地(上昇=青/下降=赤)を時間・%まで広げて白抜き文字。
+//  [ と ] は時間の欄の幅を一定にして上下でそろえる(時間は右寄せ)。厚み%は基準に届いたら太字。しま模様なし
+function stackCellMarkup(pair, tf, d, attrs, blinking){
+  const vs = viewSel(), ela = voiceSettings.bars_display === 'elapsed', tcls = ela ? '' : ' sbn';
+  const tm = info => { if (!info) return ''; return ela ? (formatElapsedDHM(info, tf) || '') : String(info.bars).padStart(2, '0'); };
+  const es = elaShow();   // 経過の表示/非表示(ダウ転換・雲交差・雲の厚み 別々 2026-12-01)
+  const band = (cls, k, t, extra, on) => `<div class="${cls} sb${tcls}" ${attrs}><span class="k">${k}</span>${on ? `<span class="o">[</span><span class="t">${t}</span><span class="o">]</span>` : ''}${extra || ''}</div>`;
+  let dw = '', cl = '';
+  if (vs !== 'cloud') {
+    const up = d.direction === 'up';
+    dw = band(`hm focus${blinking ? ' alerting' : ''} ${up ? 'sbu' : 'sbd'}`, up ? '▲' : '▼', tm(dowInfo(d, tf)), '', es.dow);   // 角度の数字と黄色の地は出さない(角度は右のメモリバーだけ 2026-12-01)
+  }
+  if (vs !== 'dow' && tf !== '1' && (d.cloud === 'GC' || d.cloud === 'DC')) {
+    let th = '';
+    if (voiceSettings.cloud_th_show !== false && d.cloud_th !== null && d.cloud_th !== undefined && !isNaN(Number(d.cloud_th))) {
+      const thr = Number(Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {})[tf]), v = Number(d.cloud_th);
+      const hit = !!thHitOf(d, tf) || (thr > 0 && v >= thr) || (d.th_fired_t && d.th_fired_t === d.cloud_t);
+      th = `<span class="th">${v.toFixed(2)}%</span><span class="tj ${hit ? 'ok' : 'ng'}" data-pair="${pair}" data-tf="${tf}">${hit ? '済' : '未'}</span>`;
+      const ti = (hit && es.th) ? thInfo(d, tf) : null; if (ti) th += `<span class="o tto">[</span><span class="tt">${tm(ti)}</span><span class="o">]</span>`;   // 済の右: 厚みが届いた足からの経過(ダウ転換・雲交差と同じ数え方)   // 設定の厚みに届いたか: 済=白い札 / 未=白い枠(2026-12-01 案B・影なし。太字での区別はやめた)
+    }
+    cl = band(`cstrip${activeCloudAlerts[cellKey(pair, tf)] ? ' alerting' : ''} ${d.cloud === 'GC' ? 'sbu' : 'sbd'}`, d.cloud, tm(cloudInfo(d, tf)), th, es.cloud);
+  }
+  if (!dw && !cl) return `<div class="hm na" ${attrs}>--</div>`;
+  return `<div class="sfr">${dw}${cl}</div>`;
+}
+function heatCellMarkup(pair, tf){
+  const d = effectiveCell((angleData[pair] || {})[tf]);
+  const blinking = !!activeAlerts[cellKey(pair, tf)];
+  const cls = 'hm focus' + (blinking ? ' alerting' : '');
+  const attrs = `data-pair="${pair}" data-tf="${tf}"`;
+  if (!d || (d.direction === null || d.direction === undefined)) {
+    return `<div class="hm na" ${attrs}>--</div>`;
+  }
+  if (layoutMode === 'stack') return stackCellMarkup(pair, tf, d, attrs, blinking);   // 縦積み型は新しいデザイン(2026-11-30)
+  const arrow = d.direction === 'up' ? '▲' : (d.direction === 'down' ? '▼' : '-');
+  // 経過バー数・経過時間は、同じ「ダウ転換の足」から求める(dowInfo)。土日は数えない。
+  const info = dowInfo(d, tf);
+  // 短期の雲のGC(水色)/DC(オレンジ寄りの赤)の丸。影つき(▲▼と同じ影)。1分足は対象外。
+  const vs = viewSel();
+  const dot = (vs !== 'dow' && tf !== '1' && (d.cloud === 'GC' || d.cloud === 'DC'))
+    ? `<span class="cdot ${d.cloud === 'GC' ? 'cgc' : 'cdc'}"></span>` : '';
+  // 雲の交差の帯: セルの真下に「丸 + [経過]」。経過はダウ転換と同じ数え方(バー数/経過時間は同じ設定に従う)
+  let strip = '';
+  if (dot) {
+    const ci = cloudInfo(d, tf);
+    let cTxt = '';
+    if (ci) {
+      cTxt = voiceSettings.bars_display === 'elapsed' ? (formatElapsedDHM(ci, tf) || '') : String(ci.bars).padStart(2,'0');
+      cTxt = cTxt ? `[${cTxt}]` : '';
+    }
+    // 短期雲の厚み(%)(2026-11-30): 雲交差タブの基準に届いている(または今の雲で厚みの通知が出た)時は太字。非表示の設定なら今のまま
+    if (voiceSettings.cloud_th_show !== false && d.cloud_th !== null && d.cloud_th !== undefined && !isNaN(Number(d.cloud_th))) {
+      const thr = Number(Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {})[tf]), v = Number(d.cloud_th);
+      const hit = (thr > 0 && v >= thr) || (d.th_fired_t && d.th_fired_t === d.cloud_t);
+      cTxt += `${cTxt ? ' ' : ''}<span style="font-weight:${hit ? 800 : 400}">${v.toFixed(2)}%</span>`;
+    }
+    const cs = d.cloud === 'GC' ? 'cs-gc' : 'cs-dc';   // 案E: しま模様の地 + GC/DC文字
+    strip = `<div class="cstrip ${cs}${activeCloudAlerts[cellKey(pair, tf)] ? ' alerting' : ''}" ${attrs}>${d.cloud}${cTxt ? ' ' + cTxt : ''}</div>`;
+  }
+  if (vs === 'cloud') return strip ? strip.replace('class="cstrip ', 'class="cstrip solo ') : `<div class="hm na" ${attrs}>--</div>`;   // 雲交差のみ: 帯だけ(雲が無い足は --)
+  const out = (cellHtml) => strip ? `<div class="hmwrap">${cellHtml}${strip}</div>` : cellHtml;
+  let barsTxt = info ? ` [${String(info.bars).padStart(2,'0')}]` : '';
+  if (voiceSettings.bars_display === 'elapsed') {
+    const el = formatElapsedDHM(info, tf);
+    barsTxt = el ? ` [${el}]` : '';
+  }
+  // 角度グラフ非表示時: 向きだけで赤/緑の2色、角度の数値は出さない(矛盾の黄色・濃淡も無し)
+  if (!barsVisible) {
+    const bg = dirColor(d.direction, false);
+    return out(`<div class="${cls}" style="background:${bg}" ${attrs}>${arrow}${barsTxt}</div>`);
+  }
+  if (d.angle === null || d.angle === undefined) {
+    const bg = dirColor(d.direction, false);
+    return out(`<div class="${cls}" style="background:${bg}" ${attrs}>${arrow}${barsTxt}</div>`);
+  }
+  const strong = Math.abs(d.angle) >= 45;
+  const mismatch = isDirAngleMismatch(d.direction, d.angle);
+  const bg = mismatch ? '#ffeb3b' : dirColor(d.direction, strong);  // 矛盾時は緑/赤と見分けやすい黄色
+  return out(`<div class="${cls}" style="background:${bg}" ${attrs}>${arrow}${Math.abs(Math.round(d.angle))}${barsTxt}</div>`);
+}
+
+function updateAckAllBtn(){
+  const b = $('ackAllBtn'); if (!b) return;
+  b.disabled = !(Object.keys(activeAlerts).length || Object.keys(activeCloudAlerts).length);
+  miniAlertCheck();
+}
+// ---- 縮める(ヘッダーだけ残す) 2026-11-09 ----
+// 縮めるときに今の大きさを覚えて、ウインドウを帯の大きさまで縮める。戻すときは覚えた大きさに戻す(位置は今の場所のまま)。
+// ウインドウの大きさを変えられない開き方のときは、中の表示だけが帯になる。
+let _miniN0 = 0, _miniGrace = false;   // 縮めたときの点滅中の数。これより増えたら(=新しいアラート)帯を点滅
+const alertCount = () => Object.keys(activeAlerts).length + Object.keys(activeCloudAlerts).length;
+function miniAlertCheck(){
+  if (!document.body.classList.contains('mini') || _miniGrace) return;
+  const n = alertCount();
+  if (n > _miniN0) document.body.classList.add('alerting');
+  else if (n === 0) document.body.classList.remove('alerting');
+  if (n < _miniN0) _miniN0 = n;
+}
+// 縮める/戻すときは、左下を動かさない(2026-11-18): 大きさを変えたあと、下の端が元の位置になるように上下に動かす
+function keepBL(w, h){
+  const bot = window.screenY + window.outerHeight, x = window.screenX;
+  try { window.resizeTo(w, h); } catch(e) {}
+  try { window.moveTo(x, Math.max(0, bot - h)); } catch(e) {}
+}
+function miniFit(){
+  const bar = $('miniBar'); if (!bar) return;
+  const r = bar.getBoundingClientRect();
+  const fw = window.outerWidth - window.innerWidth, fh = window.outerHeight - window.innerHeight;
+  // 横幅: MINI_W。高さ: 帯の高さぴったり(ただしブラウザは窓を100より小さくできない 2026-12-02)
+  const W = Math.max(Math.ceil(r.width) + fw, MINI_W);
+  keepBL(W, Math.ceil(r.height) + fh);
+  // 窓の大きさがずれて付いたとき(高さが余るなど)は、少し待って中身の高さに合わせ直す
+  [150, 450].forEach(ms => setTimeout(() => {
+    if (!document.body.classList.contains('mini')) return;
+    const bh = Math.ceil($('miniBar').getBoundingClientRect().height), dh = window.innerHeight - bh;
+    if (Math.abs(dh) > 1) keepBL(window.outerWidth, window.outerHeight - dh);
+  }, ms));
+}
+const MINI_W = 185;   // 縮めたときの窓の横幅(🌐の右に…だけが出るくらい。表示の拡大率125%で画面上およそ232)
+function miniOn(){
+  if (document.body.classList.contains('mini')) return;
+  try { localStorage.setItem('alertWindowMiniSize', JSON.stringify({w: window.outerWidth, h: window.outerHeight})); localStorage.setItem('alertWindowMini', '1'); } catch(e) {}
+  _miniN0 = alertCount();
+  document.body.classList.add('mini'); document.body.classList.remove('alerting');
+  requestAnimationFrame(miniFit);
+}
+function miniOff(){
+  if (!document.body.classList.contains('mini')) return;
+  document.body.classList.remove('mini', 'alerting');
+  let sz = null; try { sz = JSON.parse(localStorage.getItem('alertWindowMiniSize') || 'null'); localStorage.setItem('alertWindowMini', '0'); } catch(e) {}
+  if (sz && sz.w && sz.h) keepBL(sz.w, sz.h);
+}
+function renderMatrix(){
+  updateAckAllBtn();
+  if (_dnd.dragging) return;
+  const visTfs = TF_ALL.filter(isTfVisible);
+  const headRow = $('matrixHeadRow');
+  headRow.innerHTML = '<th style="text-align:left;width:1%;padding-left:10px">ペア</th>' + visTfs.map(tf => `<th>${TF_JP_BAR[tf]}</th>`).join('');
+  const body = $('matrixBody');
+  body.innerHTML = orderedPairs().filter(isVisible).map(pair => {
+    const cells = visTfs.map(tf => `<td>${heatCellMarkup(pair, tf)}</td>`).join('');
+    return `<tr><td class="pairname" draggable="true" data-pair="${pair}" title="ドラッグして並べ替え">${pair}</td>${cells}</tr>`;
+  }).join('');
+}
+
+// ヒートマップのセルを左クリックすると、いつ更新されたかを表示する(横型・縦型共通)。
+// 点滅中(アラーム通知中)のセルは、表示と同時に点滅も解除する(従来通りの動作)。
+// 厚みの条件に初めて届いた足 [確定時刻, 厚み%](PCが送る th_rec から探す 2026-12-01)。無ければ null
+function thHitOf(d, tf){
+  const thr = Number(Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {})[tf]);
+  if (!d || !(thr > 0) || !Array.isArray(d.th_rec)) return null;
+  return d.th_rec.find(x => Array.isArray(x) && Number(x[1]) >= thr) || null;
+}
+function onThClick(tj){   // 済/未・その右の[経過]をクリック: 厚みの条件を満たした日時(ダウ転換の日時と同じ出し方)
+  const pair = tj.dataset.pair, tf = tj.dataset.tf, d = (angleData[pair] || {})[tf] || {};
+  const label = `${PAIR_JP[pair] || pair} ${TF_JP_BAR[tf] || tf}`, thr = Number(Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {})[tf]);
+  const h = thHitOf(d, tf), now = Number(d.cloud_th);
+  const ti = h ? thInfo(d, tf) : null;   // 日時=届いた足の確定時刻 / 本数=届いた足から(ダウ転換と同じ数え方 2026-12-02)
+  if (h) showClickInfo(`${label}: 雲厚み ${thr.toFixed(2)}%到達 ${formatLocalDateTime(Number(h[0]))}(${ti ? ti.bars : '-'}本前)`);
+  else if (tj.classList.contains('ok')) showClickInfo(`${label}: 雲厚み ${thr.toFixed(2)}%到達(日時不明)`);
+  else showClickInfo(`${label}: まだ届いていません(今 ${isNaN(now) ? '-' : now.toFixed(2)}%/設定 ${thr.toFixed(2)}%)`);
+}
+function onHeatCellClick(e){
+  const tj0 = e.target.closest && e.target.closest('.tj, .tt, .tto');
+  if (tj0) { const tj = tj0.classList.contains('tj') ? tj0 : (tj0.closest('.cstrip') || {}).querySelector && tj0.closest('.cstrip').querySelector('.tj'); if (tj) { onThClick(tj); return; } }
+  const cell = e.target.closest('.hm, .cstrip');
+  if (!cell) return;
+  const pair = cell.dataset.pair, tf = cell.dataset.tf;
+  const label = `${PAIR_JP[pair] || pair} ${TF_JP_BAR[tf] || tf}`;
+  const d = (pair && tf) ? (angleData[pair] || {})[tf] : null;
+  // ダウ転換が起きた日時を、バー数から(土日を除いて)さかのぼって出す
+  if (cell.classList.contains('cstrip')) {   // 雲交差の帯(GC/DC・厚み%): 交差した日時とバー何本前か(2026-12-02)
+    const ci = d ? cloudInfo(d, tf) : null;
+    showClickInfo(ci ? `${label}: 雲交差 ${d.cloud || ''} ${formatLocalDateTime(ci.origin)}(${ci.bars}本前)` : `${label}: 雲交差 日時不明`);
+  } else {
+    const info = d ? dowInfo(d, tf) : null;
+    showClickInfo(info ? `${label}: ダウ転換 ${formatLocalDateTime(info.origin)}(${info.bars}本前)` : `${label}: 日時不明`);
+  }
+  if (cell.classList.contains('alerting')) {
+    if (cell.classList.contains('cstrip')) delete activeCloudAlerts[cellKey(pair, tf)];   // 雲交差の帯
+    else delete activeAlerts[cellKey(pair, tf)];
+    renderAll();
+  }
+}
+$('matrixBody').addEventListener('click', onHeatCellClick);
+$('vertGrid').addEventListener('click', onHeatCellClick);
+$('stackWrap').addEventListener('click', (e) => { if (e.target.closest('.barcolFlex, .stHB')) onBarClick(e); else onHeatCellClick(e); });
+
+// 角度グラフ(棒グラフ)を左クリックすると、いつ更新されたかを表示する(横型・縦型共通)
+function onBarClick(e){
+  const cell = e.target.closest('.barcol, .barcolFlex, .stHB');
+  if (!cell) return;
+  const pair = cell.dataset.pair, tf = cell.dataset.tf;
+  const label = `${PAIR_JP[pair] || pair} ${TF_JP_BAR[tf] || tf}`;
+  const d = (pair && tf) ? (angleData[pair] || {})[tf] : null;
+  if (cell.classList.contains('stHB')) {   // 縦積み型の角度のバー・数字: 今の向き(プラス/マイナス)になった日時とバー何本前か(2026-12-02)
+    const ai = d ? angInfo(d, tf) : null, a = d ? Number(d.angle) : NaN;
+    showClickInfo(ai && !isNaN(a) ? `${label}: 角度 ${a > 0 ? 'プラス' : 'マイナス'} ${formatLocalDateTime(ai.origin)}(${ai.bars}本前)` : `${label}: 角度 日時不明`);
+    return;
+  }
+  const t = d && formatUpdatedAt(d.updated_at);
+  showClickInfo(t ? `${label} 角度: 更新 ${t}` : `${label} 角度: 更新時刻不明`);
+}
+$('barsWrap').addEventListener('click', onBarClick);
+$('vertBarGrid').addEventListener('click', onBarClick);
+
+// 経過バー数(特に1分足の推定値)を時間経過に合わせて見た目だけ更新する
+setInterval(() => { if (layoutMode === 'vertical') renderVertical(); else if (layoutMode === 'stack') renderStack(); else renderMatrix(); requestAnimationFrame(drawPairBoxes); }, 15000);
+
+function renderBars(){
+  if (_dnd.dragging) return;
+  const wrap = $('barsWrap');
+  const TRACK_PX = 78;        // .trackの高さ(CSSと合わせる)
+  const LABEL_MIN_PX = 24;    // 数値が棒の中に収まるとみなす最低の棒の高さ(px)
+  const visBarTfs = BAR_TFS.filter(isTfVisible);
+  wrap.innerHTML = orderedPairs().filter(isVisible).map(pair => {
+    const cols = visBarTfs.map(tf => {
+      const d = (angleData[pair] || {})[tf];
+      const hasAngle = d && d.angle !== null && d.angle !== undefined;
+      const angle = hasAngle ? d.angle : 0;
+      const height = Math.max(4, Math.min(100, Math.abs(angle) / MAX_ANGLE * 100));
+      const strong = Math.abs(angle) >= 45;
+      // ダウ転換(direction)とは無関係に、角度の符号だけで色を決める(マイナス=赤/プラス=緑)
+      const color = hasAngle ? angleColor(angle, strong) : '#3a3d44';
+      const label = hasAngle ? Math.round(angle) : '-';
+      const fitsInBar = (height / 100 * TRACK_PX) >= LABEL_MIN_PX;
+      // 棒の中に入るならダーク/ライト問わず白抜き文字(.fillLabel)。入らない場合は棒の上に、
+      // テーマに応じた色(ダーク=白文字/ライト=黒文字、どちらも.valLabelのvar(--text)で自動切替)で表示する。
+      const aboveLabel = fitsInBar ? '' : `<div class="valLabel" style="position:absolute;left:0;right:0;bottom:calc(${height}% + 3px);text-align:center;">${label}</div>`;
+      const insideLabel = fitsInBar ? `<div class="fillLabel">${label}</div>` : '';
+      return `<div class="barcol" data-pair="${pair}" data-tf="${tf}"><div class="track">${aboveLabel}<div class="fill" style="height:${height}%;background:${color}">${insideLabel}</div></div><div class="tfLabel">${TF_JP_BAR[tf]}</div></div>`;
+    }).join('');
+    return `<div class="pairBlock"><div class="bars">${cols}</div><div class="pairBlockName" draggable="true" data-pair="${pair}" title="ドラッグして並べ替え">${pair}</div></div>`;
+  }).join('');
+}
+
+// 縦型レイアウト用: 1ペア分の棒グラフ(4本)。横型のrenderBars()と全く同じ部品(track/fill/
+// fillLabel/valLabel/tfLabel)を使うことで、数値の位置・重なり回避・文字サイズを横型と完全に揃える。
+// 幅だけヒートマップの列幅に合わせて可変にしている(.barcolFlex)。
+function verticalBarCellMarkup(pair){
+  const TRACK_PX = 78, LABEL_MIN_PX = 24;   // 横型(renderBars)と同じ値
+  const visBarTfs = BAR_TFS.filter(isTfVisible);
+  const cols = visBarTfs.map(tf => {
+    const d = (angleData[pair] || {})[tf];
+    const hasAngle = d && d.angle !== null && d.angle !== undefined;
+    const angle = hasAngle ? d.angle : 0;
+    const height = Math.max(4, Math.min(100, Math.abs(angle) / MAX_ANGLE * 100));
+    const strong = Math.abs(angle) >= 45;
+    // ダウ転換(direction)とは無関係に、角度の符号だけで色を決める(マイナス=赤/プラス=緑)
+    const color = hasAngle ? angleColor(angle, strong) : '#3a3d44';
+    const label = hasAngle ? Math.round(angle) : '-';
+    const fitsInBar = (height / 100 * TRACK_PX) >= LABEL_MIN_PX;
+    const aboveLabel = fitsInBar ? '' : `<div class="valLabel" style="position:absolute;left:0;right:0;bottom:calc(${height}% + 3px);text-align:center;">${label}</div>`;
+    const insideLabel = fitsInBar ? `<div class="fillLabel">${label}</div>` : '';
+    return `<div class="barcolFlex" data-pair="${pair}" data-tf="${tf}"><div class="track">${aboveLabel}<div class="fill" style="height:${height}%;background:${color}">${insideLabel}</div></div><div class="tfLabel">${TF_JP_BAR[tf]}</div></div>`;
+  }).join('');
+  return `<div class="vBarCell"><div class="bars">${cols}</div></div>`;
+}
+
+// 縦型レイアウト: 通貨ペア=列、時間足=行。ペア名は英語表記、角度グラフ側にはペア名を出さない
+// (列ヘッダーが兼ねるため)。ヒートマップと棒グラフで同じ列数・同じgrid-template-columnsを使って
+// 列幅を完全に一致させている。
+function renderVertical(){
+  if (_dnd.dragging) return;
+  const visTfs = TF_ALL.filter(isTfVisible);
+  const visPairs = orderedPairs().filter(isVisible);
+  const colTemplate = `26px repeat(${visPairs.length}, 1fr)`;
+
+  const grid = $('vertGrid');
+  grid.style.gridTemplateColumns = colTemplate;
+  let html = '<div></div>' + visPairs.map(p => `<div class="vPairHead" draggable="true" data-pair="${p}" title="ドラッグして並べ替え">${p}</div>`).join('');
+  visTfs.forEach(tf => {
+    html += `<div class="vRowLabel">${TF_JP_BAR[tf] || tf}</div>`;
+    visPairs.forEach(p => { html += heatCellMarkup(p, tf); });
+  });
+  grid.innerHTML = html;
+
+  const barGrid = $('vertBarGrid');
+  barGrid.style.gridTemplateColumns = colTemplate;
+  barGrid.innerHTML = '<div></div>' + visPairs.map(p => verticalBarCellMarkup(p)).join('');
+}
+
+// 縦積み型(2026-11-09): ペアごとの箱を縦に積む。箱の中=ペア名+時間足の行 / 左=時間の名前(全部の箱に) / 箱の外の右=角度グラフ
+function renderStack(){
+  if (_dnd.dragging) return;
+  const visTfs = TF_ALL.filter(isTfVisible);
+  const visPairs = orderedPairs().filter(isVisible);
+  $('stackWrap').innerHTML = visPairs.map(p => {
+    const N = visTfs.length + 1;   // 行の数(ペア名の行 + 時間足の行)。全部の部品に行を決めて置く
+    let h = `<div class="stRow" style="grid-template-rows:repeat(${N}, auto)"><div class="stBg" style="grid-row:1 / span ${N}"></div><div class="vPairHead" draggable="true" data-pair="${p}" title="ドラッグして並べ替え" style="grid-row:1;padding:2px 0 4px">${p}</div>`;
+    visTfs.forEach((tf, k) => { h += `<div class="stLbl" style="grid-row:${k + 2}">${TF_JP_BAR[tf] || tf}</div><div class="stCell" style="grid-row:${k + 2}">${heatCellMarkup(p, tf)}</div>`; });
+    visTfs.forEach((tf, k) => { h += `<div class="stBars stHB" data-pair="${p}" data-tf="${tf}" style="grid-row:${k + 2}">${stackAngleBar(p, tf)}</div>`; });   // 角度: 足の行ごとの横のメモリバー(2026-12-01)
+    h += `</div>`;
+    return h;
+  }).join('');
+  alignStack();
+}
+// 縦積み型の角度の横のメモリバー: 左端=0・長さ=角度の大きさ(90度で一杯)・プラス=青/マイナス=赤・右に +13 の形の数字。1分など角度の無い足は空
+function stackAngleBar(pair, tf){
+  if (!BAR_TFS.includes(tf)) return '';
+  const d = (angleData[pair] || {})[tf], has = d && d.angle !== null && d.angle !== undefined && !isNaN(Number(d.angle));
+  const a = has ? Math.round(Number(d.angle)) : 0, w = has ? Math.max(3, Math.min(100, Math.abs(a) / MAX_ANGLE * 100)) : 0;
+  const txt = has ? (a > 0 ? '+' + a : String(a)) : '-';
+  let el = '';
+  if (has && elaShow().ang) { const ai = angInfo(d, tf); if (ai) { const ela = voiceSettings.bars_display === 'elapsed'; el = `<div class="hEla"><span>[</span><span class="ta">${ela ? (formatElapsedDHM(ai, tf) || '') : String(ai.bars).padStart(2, '0')}</span><span>]</span></div>`; } }   // 角度の向きが続いている経過(2026-12-01)
+  return `<div class="hTrack"><div class="hFill" style="width:${w}%;background:${a < 0 ? '#ff4d3d' : '#2f7bff'}"></div></div><div class="hVal">${txt}</div>${el}`;
+}
+// 縦積み型: 全部の箱で、ダウの札の幅と [ ] の中の幅をいちばん長いものにそろえる(雲の札の左端が上下でそろう 2026-12-01)
+function alignStack(){
+  const W = $('stackWrap'); if (!W) return;
+  const fit = els => { els.forEach(e => e.style.minWidth = ''); const m = Math.max(0, ...els.map(e => e.getBoundingClientRect().width)); els.forEach(e => e.style.minWidth = Math.ceil(m) + 'px'); };
+  fit([...W.querySelectorAll('.sfr > .hm.sb .t')]);
+  fit([...W.querySelectorAll('.sfr > .cstrip.sb .t')]);
+  fit([...W.querySelectorAll('.sfr > .cstrip.sb .tt')]);
+  fit([...W.querySelectorAll('.stHB .ta')]);
+  fit([...W.querySelectorAll('.sfr > .hm.sb')]);
+}
+
+// ---- 通貨ペアのドラッグ&ドロップ並べ替え ----
+// ペア名を左クリックのままつかんで、別のペア名の上で離す。後ろから前へ動かすと相手の前へ、前から後ろへ動かすと相手の後ろへ入る。
+function _pairElOf(e){ return e.target && e.target.closest ? e.target.closest('.pairname, .vPairHead, .pairBlockName') : null; }
+function _clearDndMarks(){ document.querySelectorAll('.dndOver, .dndDragging').forEach(el => el.classList.remove('dndOver', 'dndDragging')); }
+document.addEventListener('dragstart', (e) => {
+  const el = _pairElOf(e);
+  if (!el || !el.dataset.pair) return;
+  _dnd.dragging = el.dataset.pair;
+  el.classList.add('dndDragging');
+  try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', _dnd.dragging); } catch (err) { /* no-op */ }
+});
+document.addEventListener('dragover', (e) => {
+  if (!_dnd.dragging) return;
+  const el = _pairElOf(e);
+  document.querySelectorAll('.dndOver').forEach(x => x.classList.remove('dndOver'));
+  if (el && el.dataset.pair && el.dataset.pair !== _dnd.dragging) { e.preventDefault(); el.classList.add('dndOver'); }
+});
+document.addEventListener('drop', (e) => {
+  if (!_dnd.dragging) return;
+  const el = _pairElOf(e);
+  const from = _dnd.dragging;
+  if (!el || !el.dataset.pair || el.dataset.pair === from) return;
+  e.preventDefault();
+  const to = el.dataset.pair;
+  const order = orderedPairs();
+  const iFrom = order.indexOf(from), iTo = order.indexOf(to);
+  order.splice(iFrom, 1);
+  const iTo2 = order.indexOf(to);
+  order.splice(iFrom < iTo ? iTo2 + 1 : iTo2, 0, from);    // 前から後ろへ=相手の後ろ / 後ろから前へ=相手の前
+  voiceSettings.pair_order = order;
+  fetch('/api/alert_voice_settings', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({pair_order: order})
+  }).catch(() => {});
+});
+document.addEventListener('dragend', () => {
+  _dnd.dragging = null;
+  _clearDndMarks();
+  renderAll();
+});
+
+function renderAll(){
+  rebuildStaleDirTimes();
+  updateAckAllBtn();
+  if (layoutMode === 'vertical') { renderVertical(); }
+  else if (layoutMode === 'stack') { renderStack(); }
+  else { renderMatrix(); renderBars(); }
+  requestAnimationFrame(drawPairBoxes);   // ペアごとの箱(2026-11-09)
+}
+
+
+function addHistoryRow(entry, isNew){
+  const wrap = $('histWrap');
+  const arrow = entry.direction === 'up' ? '▲' : '▼';
+  const row = document.createElement('div');
+  row.className = 'histrow' + (isNew ? ' flash' : '');
+  const scopeTxt = entry.scope_jp ? (' ' + entry.scope_jp) : '';
+  row.innerHTML = entry.kind === 'cloud'
+    ? `<span class="t">${entry.time || ''}</span><span class="badge"><span class="cdot ${entry.direction === 'up' ? 'cgc' : 'cdc'}" style="font-size:10px"></span></span><span>${PAIR_JP[entry.pair] || entry.pair} ${TF_JP[entry.tf] || entry.tf} 雲交差 ${entry.direction === 'up' ? '上昇(GC)' : '下降(DC)'}です</span>`
+    : `<span class="t">${entry.time || ''}</span><span class="badge">${arrow}</span><span>${PAIR_JP[entry.pair] || entry.pair} ${TF_JP[entry.tf] || entry.tf}${scopeTxt} ダウ転換 ${entry.direction === 'up' ? '上昇' : '下降'}です</span>`;
+  wrap.insertBefore(row, wrap.firstChild);
+  while (wrap.children.length > 30) wrap.removeChild(wrap.lastChild);
+}
+
+// ---- 音声(日本語音声の選択に対応) ----
+let jpVoice = null;
+let availableJaVoices = [];
+function pickVoice(){
+  if (!('speechSynthesis' in window)) return;
+  const voices = speechSynthesis.getVoices();
+  availableJaVoices = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith('ja'));
+  if (voiceSettings.voice_name) {
+    jpVoice = availableJaVoices.find(v => v.name === voiceSettings.voice_name) || availableJaVoices[0] || null;
+  } else {
+    jpVoice = availableJaVoices[0] || null;
+  }
+  renderVoiceSelect();
+}
+if ('speechSynthesis' in window){
+  pickVoice();
+  if (speechSynthesis.onvoiceschanged !== undefined) speechSynthesis.onvoiceschanged = pickVoice;
+}
+function renderVoiceSelect(){
+  const sel = $('voiceSelect');
+  if (!sel) return;
+  sel.innerHTML = availableJaVoices.length
+    ? availableJaVoices.map(v => `<option value="${v.name}">${v.name}</option>`).join('')
+    : '<option value="">(日本語音声が見つかりません)</option>';
+  if (jpVoice) sel.value = jpVoice.name;
+  // 雲交差のみ・そろった時の声(空=ダウ転換と同じ声)
+  [['cloudVoiceSelect', 'cloud_voice_name'], ['comboVoiceSelect', 'combo_voice_name']].forEach(([id, key]) => {
+    const s2 = $(id); if (!s2) return;
+    s2.innerHTML = '<option value="">ダウ転換と同じ声</option>' + availableJaVoices.map(v => `<option value="${v.name}">${v.name}</option>`).join('');
+    s2.value = availableJaVoices.some(v => v.name === voiceSettings[key]) ? voiceSettings[key] : '';
+  });
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const resyncBtn = document.getElementById('resyncBtn');
+  if (resyncBtn) {
+    resyncBtn.addEventListener('click', async () => {
+      resyncBtn.disabled = true;
+      const origText = resyncBtn.textContent;
+      resyncBtn.textContent = '⏳';
+      try {
+        const res = await fetch('/api/resync_from_history', { method: 'POST' });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          if (data.updated_count > 0) {
+            alert(`再構築しました(${data.updated_count}件のセルを更新しました)`);
+          } else {
+            alert('全て揃っています(変更はありませんでした)');
+          }
+        } else {
+          alert('再構築に失敗しました: ' + (data.msg || '不明なエラー'));
+        }
+      } catch (e) {
+        alert('再構築に失敗しました(通信エラー): ' + e);
+      } finally {
+        resyncBtn.disabled = false;
+        resyncBtn.textContent = origText;
+      }
+    });
+  }
+
+  const sel = $('voiceSelect');
+  if (sel) sel.addEventListener('change', () => {
+    voiceSettings.voice_name = sel.value;
+    jpVoice = availableJaVoices.find(v => v.name === sel.value) || jpVoice;
+  });
+  [['cloudVoiceSelect', 'cloud_voice_name'], ['comboVoiceSelect', 'combo_voice_name']].forEach(([id, key]) => {
+    const s2 = $(id); if (s2) s2.addEventListener('change', () => { voiceSettings[key] = s2.value; });
+  });
+});
+
+function speak(text, voiceName){   // voiceName: 種類ごとの声の名前(空・見つからない時はダウ転換の声)
+  if (muted || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'ja-JP';
+  const v = voiceName ? availableJaVoices.find(x => x.name === voiceName) : null;
+  if (v || jpVoice) u.voice = v || jpVoice;
+  speechSynthesis.speak(u);
+}
+
+function playBell(){
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.value = 880;
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.4);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(); o.stop(ctx.currentTime + 0.42);
+  } catch (e) { /* no-op */ }
+}
+
+// ---- ダウ転換の向きがそろった時の発声 ----
+// 段階: 1分から順に、何本の時間足の向きがそろったか。大きい段階ほど優先(鳴るのは一番大きい段階だけ)。
+const ALIGN_ORDER = ['1','5','15','60','240'];
+const ALIGN_LEVELS = [
+  {key:'L1', n:2, on:false},   // 1分・5分(転換が多いので初期はOFF)
+  {key:'L2', n:3, on:true},    // 1分・5分・15分
+  {key:'L3', n:4, on:true},    // 1分・5分・15分・1時間
+  {key:'L4', n:5, on:true},    // 1分・5分・15分・1時間・4時間
+];
+function alignTfsText(n){ return ALIGN_ORDER.slice(0, n).map(t => TF_JP[t]).join('・'); }
+function alignTfsShort(n){ return n === 2 ? TF_JP[ALIGN_ORDER[0]] + '・' + TF_JP[ALIGN_ORDER[1]] : '〜' + TF_JP[ALIGN_ORDER[n - 1]]; }   // チェックの表示(短く)
+// 初期の文言(2026-11-09 ユーザー指定)
+const ALIGN_DEF_TXT = { L1: '1分と5分のダウがそろいました', L2: '15分までのダウがそろいました', L3: '1時間までのダウがそろいました', L4: '全てのダウがそろいました' };
+function alignConf(level){
+  const c = (voiceSettings.align || {})[level.key] || {};
+  const t = alignTfsText(level.n);
+  return {
+    enabled: c.enabled === undefined ? level.on : !!c.enabled,
+    up: (c.up !== undefined && c.up !== '') ? c.up : `${ALIGN_DEF_TXT[level.key]}、上昇です。{pair}`,
+    down: (c.down !== undefined && c.down !== '') ? c.down : `${ALIGN_DEF_TXT[level.key]}、下降です。{pair}`,
+  };
+}
+function buildAlignText(pair, level, direction){
+  const tmpl = alignConf(level)[direction === 'up' ? 'up' : 'down'];
+  return (tmpl || '').split('{pair}').join(PAIR_JP[pair] || pair).split('{tfs}').join(alignTfsText(level.n));
+}
+// 転換が起きたセル(entry)で向きがそろったか。そろった段階のうち一番大きいものを返す(なければnull)。
+function findAlignLevel(entry){
+  if (!entry || entry.scope === 'swing') return null;     // スイング側はヒートマップに入れない既存仕様
+  const idx = ALIGN_ORDER.indexOf(String(entry.tf));
+  if (idx < 0 || (entry.direction !== 'up' && entry.direction !== 'down')) return null;
+  const dirOf = tf => {
+    if (tf === String(entry.tf)) return entry.direction;
+    const d = effectiveCell(((angleData || {})[entry.pair] || {})[tf]);
+    return d ? d.direction : null;
+  };
+  for (let i = ALIGN_LEVELS.length - 1; i >= 0; i--) {
+    const lv = ALIGN_LEVELS[i];
+    if (lv.n - 1 < idx) continue;                          // 転換した時間足がこの段階に入っていない
+    let ok = true;
+    for (let k = 0; k < lv.n; k++) { if (dirOf(ALIGN_ORDER[k]) !== entry.direction) { ok = false; break; } }
+    if (ok) return lv;
+  }
+  return null;
+}
+// ---- 雲交差の向きがそろった時の発声(2026-11-08)。5分足から順に、何本の時間足の雲の向きがそろったか ----
+const CALIGN_ORDER = ['5','15','60','240'];
+const CALIGN_LEVELS = [
+  {key:'C1', n:2, on:false},   // 5分・15分(交差が多いので初期はOFF)
+  {key:'C2', n:3, on:true},    // 5分・15分・1時間
+  {key:'C3', n:4, on:true},    // 5分・15分・1時間・4時間
+];
+function calignTfsText(n){ return CALIGN_ORDER.slice(0, n).map(t => TF_JP[t]).join('・'); }
+function calignTfsShort(n){ return n === 2 ? TF_JP[CALIGN_ORDER[0]] + '・' + TF_JP[CALIGN_ORDER[1]] : '〜' + TF_JP[CALIGN_ORDER[n - 1]]; }
+const CALIGN_DEF_TXT = { C1: '5分と15分の雲がそろいました', C2: '1時間までの雲がそろいました', C3: '全ての雲がそろいました' };   // ダウ転換の文言に合わせた初期値
+function calignConf(level){
+  const c = (voiceSettings.cloud_align || {})[level.key] || {};
+  const t = calignTfsText(level.n);
+  return {
+    enabled: c.enabled === undefined ? level.on : !!c.enabled,
+    up: (c.up !== undefined && c.up !== '') ? c.up : `${CALIGN_DEF_TXT[level.key]}、上昇です。{pair}`,
+    down: (c.down !== undefined && c.down !== '') ? c.down : `${CALIGN_DEF_TXT[level.key]}、下降です。{pair}`,
+  };
+}
+function buildCalignText(pair, level, direction){
+  const tmpl = calignConf(level)[direction === 'up' ? 'up' : 'down'];
+  return (tmpl || '').split('{pair}').join(PAIR_JP[pair] || pair).split('{tfs}').join(calignTfsText(level.n));
+}
+function findCalignLevel(entry){
+  const idx = CALIGN_ORDER.indexOf(String(entry.tf));
+  if (idx < 0 || (entry.direction !== 'up' && entry.direction !== 'down')) return null;
+  const dirOf = tf => {
+    if (tf === String(entry.tf)) return entry.direction;
+    const d = ((angleData || {})[entry.pair] || {})[tf];
+    return d ? (d.cloud === 'GC' ? 'up' : (d.cloud === 'DC' ? 'down' : null)) : null;
+  };
+  for (let i = CALIGN_LEVELS.length - 1; i >= 0; i--) {
+    const lv = CALIGN_LEVELS[i];
+    if (lv.n - 1 < idx) continue;
+    let ok = true;
+    for (let k = 0; k < lv.n; k++) { if (dirOf(CALIGN_ORDER[k]) !== entry.direction) { ok = false; break; } }
+    if (ok) return lv;
+  }
+  return null;
+}
+function renderCalignSettings(){
+  const box = $('cloudAlignSettings');
+  if (!box) return;
+  box.innerHTML = CALIGN_LEVELS.map(lv => {
+    const c = calignConf(lv);
+    return `<div class="calignRow arow" data-level="${lv.key}">
+      <label class="toggleChip${c.enabled ? ' on' : ''}" title="${calignTfsText(lv.n)}"><input type="checkbox" class="calignOn" ${c.enabled ? 'checked' : ''}>${calignTfsShort(lv.n)}</label>
+      <input class="tmplIn calignUp" title="上昇"><button class="testBtn calignTestUp" title="▲上昇テスト">▶</button>
+      <input class="tmplIn calignDown" title="下降"><button class="testBtn calignTestDown" title="▼下降テスト">▶</button>
+    </div>`;
+  }).join('');
+  CALIGN_LEVELS.forEach(lv => {
+    const row = box.querySelector(`.calignRow[data-level="${lv.key}"]`), c = calignConf(lv);
+    row.querySelector('.calignUp').value = c.up;
+    row.querySelector('.calignDown').value = c.down;
+  });
+}
+function collectCalignSettings(){
+  const box = $('cloudAlignSettings'), out = {};
+  if (!box) return voiceSettings.cloud_align || {};
+  CALIGN_LEVELS.forEach(lv => {
+    const row = box.querySelector(`.calignRow[data-level="${lv.key}"]`);
+    if (!row) return;
+    out[lv.key] = { enabled: row.querySelector('.calignOn').checked, up: row.querySelector('.calignUp').value, down: row.querySelector('.calignDown').value };
+  });
+  return out;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.calignTestUp, .calignTestDown');
+  if (!b) return;
+  const row = b.closest('.calignRow'), lv = CALIGN_LEVELS.find(x => x.key === row.dataset.level);
+  const dir = b.classList.contains('calignTestUp') ? 'up' : 'down';
+  const tmpl = row.querySelector(dir === 'up' ? '.calignUp' : '.calignDown').value;
+  playBell();
+  setTimeout(() => speak(tmpl.split('{pair}').join('ドル円').split('{tfs}').join(calignTfsText(lv.n))), 450);
+});
+document.addEventListener('change', (e) => {
+  const cb = e.target.closest('.calignOn');
+  if (cb) cb.closest('.toggleChip').classList.toggle('on', cb.checked);
+});
+
+function renderAlignSettings(){
+  const box = $('alignSettings');
+  if (!box) return;
+  box.innerHTML = ALIGN_LEVELS.map(lv => {
+    const c = alignConf(lv);
+    return `<div class="alignRow arow" data-level="${lv.key}">
+      <label class="toggleChip${c.enabled ? ' on' : ''}" title="${alignTfsText(lv.n)}"><input type="checkbox" class="alignOn" ${c.enabled ? 'checked' : ''}>${alignTfsShort(lv.n)}</label>
+      <input class="tmplIn alignUp" title="上昇"><button class="testBtn alignTestUp" title="▲上昇テスト">▶</button>
+      <input class="tmplIn alignDown" title="下降"><button class="testBtn alignTestDown" title="▼下降テスト">▶</button>
+    </div>`;
+  }).join('');
+  ALIGN_LEVELS.forEach(lv => {
+    const row = box.querySelector(`.alignRow[data-level="${lv.key}"]`), c = alignConf(lv);
+    row.querySelector('.alignUp').value = c.up;
+    row.querySelector('.alignDown').value = c.down;
+  });
+}
+function collectAlignSettings(){
+  const box = $('alignSettings'), out = {};
+  if (!box) return voiceSettings.align || {};
+  ALIGN_LEVELS.forEach(lv => {
+    const row = box.querySelector(`.alignRow[data-level="${lv.key}"]`);
+    if (!row) return;
+    out[lv.key] = { enabled: row.querySelector('.alignOn').checked, up: row.querySelector('.alignUp').value, down: row.querySelector('.alignDown').value };
+  });
+  return out;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.alignTestUp, .alignTestDown');
+  if (!b) return;
+  const row = b.closest('.alignRow'), lv = ALIGN_LEVELS.find(x => x.key === row.dataset.level);
+  const dir = b.classList.contains('alignTestUp') ? 'up' : 'down';
+  const tmpl = row.querySelector(dir === 'up' ? '.alignUp' : '.alignDown').value;
+  playBell();
+  setTimeout(() => speak(tmpl.split('{pair}').join('ドル円').split('{tfs}').join(alignTfsText(lv.n))), 450);
+});
+document.addEventListener('change', (e) => {
+  const cb = e.target.closest('.alignOn');
+  if (cb) cb.closest('.toggleChip').classList.toggle('on', cb.checked);
+});
+
+function buildSpeechText(entry){
+  const tmpl = entry.direction === 'up' ? voiceSettings.template_up : voiceSettings.template_down;
+  const pairJp = PAIR_JP[entry.pair] || entry.pair;
+  const tfJp = TF_JP[entry.tf] || entry.tf;
+  const scopeJp = entry.scope_jp || '';
+  return (tmpl || '')
+    .split('{pair}').join(pairJp)
+    .split('{tf}').join(tfJp)
+    .split('{scope}').join(scopeJp);
+}
+
+$('muteBtn').addEventListener('click', () => {
+  muted = !muted;
+  $('muteBtn').textContent = muted ? '🔇 音声OFF' : '🔊 音声ON';
+  $('muteBtn').classList.toggle('on', !muted);
+});
+
+// ---- ダーク/ライト切替(端末ごとの好みなのでlocalStorageに保存) ----
+function applyTheme(theme){
+  document.documentElement.setAttribute('data-theme', theme);
+  $('themeBtn').textContent = theme === 'light' ? '🌙 ダークにする' : '☀️ ライトにする';   // 押したときになる方を表示
+}
+(function initTheme(){
+  let saved = 'dark';
+  try { saved = localStorage.getItem('alertWindowTheme') || 'dark'; } catch (e) { /* no-op */ }
+  applyTheme(saved);
+})();
+$('themeBtn').addEventListener('click', () => {
+  const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+  const next = cur === 'light' ? 'dark' : 'light';
+  applyTheme(next);
+  try { localStorage.setItem('alertWindowTheme', next); } catch (e) { /* no-op */ }
+});
+
+// ---- 縦型/横型レイアウト切替(端末ごとの好みなのでlocalStorageに保存) ----
+function setLayoutVisibility(mode){
+  $('horizCard').style.display = mode === 'horizontal' ? '' : 'none';
+  $('vertCard').style.display = mode === 'vertical' ? '' : 'none';
+  $('stackCard').style.display = mode === 'stack' ? 'flex' : 'none';
+  document.body.classList.toggle('lstack', mode === 'stack');   // 縦積み型は左右の余白を詰める(2026-12-01)
+  $('layoutBtn').textContent = mode === 'stack' ? '📐 縦積み型' : (mode === 'vertical' ? '📐 縦型' : '📐 横型');
+}
+(function initLayout(){
+  let saved = 'horizontal';
+  try { saved = localStorage.getItem('alertWindowLayout') || 'horizontal'; } catch (e) { /* no-op */ }
+  layoutMode = saved;
+  setLayoutVisibility(layoutMode);
+})();
+$('layoutBtn').addEventListener('click', () => {
+  layoutMode = layoutMode === 'horizontal' ? 'vertical' : (layoutMode === 'vertical' ? 'stack' : 'horizontal');   // 横型→縦型→縦積み型→横型
+  setLayoutVisibility(layoutMode);
+  try { localStorage.setItem('alertWindowLayout', layoutMode); } catch (e) { /* no-op */ }
+  renderAll();
+});
+
+// ---- 角度グラフ・発火履歴の表示/非表示(端末ごとの好みなのでlocalStorageに保存) ----
+function applyBarsVisibility(visible){
+  $('horizBarsDivider').style.display = visible ? '' : 'none';
+  $('horizBarsSection').style.display = visible ? '' : 'none';
+  $('vertBarsDivider').style.display = visible ? '' : 'none';
+  $('vertBarGrid').style.display = visible ? '' : 'none';
+  $('stackCard').classList.toggle('nobars', !visible);
+  const btn = $('barsToggleBtn');
+  btn.textContent = '📊 角度グラフ';
+  btn.classList.toggle('off', !visible);
+}
+function applyHistoryVisibility(visible){
+  $('historyCard').style.display = visible ? '' : 'none';
+  const btn = $('historyToggleBtn');
+  btn.textContent = '🕒 発火履歴';
+  btn.classList.toggle('off', !visible);
+}
+(function initPanelVisibility(){
+  try { barsVisible = localStorage.getItem('alertWindowBarsVisible') !== '0'; } catch (e) { /* no-op */ }
+  try { historyVisible = localStorage.getItem('alertWindowHistoryVisible') !== '0'; } catch (e) { /* no-op */ }
+  applyBarsVisibility(barsVisible);
+  applyHistoryVisibility(historyVisible);
+})();
+$('barsToggleBtn').addEventListener('click', () => {
+  barsVisible = !barsVisible;
+  applyBarsVisibility(barsVisible);
+  renderAll();
+  try { localStorage.setItem('alertWindowBarsVisible', barsVisible ? '1' : '0'); } catch (e) { /* no-op */ }
+});
+$('historyToggleBtn').addEventListener('click', () => {
+  historyVisible = !historyVisible;
+  applyHistoryVisibility(historyVisible);
+  try { localStorage.setItem('alertWindowHistoryVisible', historyVisible ? '1' : '0'); } catch (e) { /* no-op */ }
+});
+
+// ---- ヒートマップの文字サイズ ----
+function applyHmFontSize(px){
+  document.documentElement.style.setProperty('--hm-font-size', px + 'px');
+}
+
+// ---- 個別設定パネル ----
+function renderSettingsPanel(){
+  $('tmplUp').value = voiceSettings.template_up || '';
+  $('tmplDown').value = voiceSettings.template_down || '';
+  const hmSize = voiceSettings.hm_font_size || 15;
+  if (!$('hmFontSizeSelect').options.length) {
+    for (let px = 10; px <= 22; px++) {
+      const opt = document.createElement('option');
+      opt.value = String(px);
+      opt.textContent = px + 'px';
+      $('hmFontSizeSelect').appendChild(opt);
+    }
+  }
+  $('hmFontSizeSelect').value = hmSize;
+  applyHmFontSize(hmSize);
+  $('barsDisplaySelect').value = voiceSettings.bars_display === 'elapsed' ? 'elapsed' : 'bars';
+  $('cloudDotSelect').value = viewSel();
+  $('cloudThShowSelect').value = voiceSettings.cloud_th_show === false ? '0' : '1';
+  { const es = elaShow(); document.querySelectorAll('.elaShowChk').forEach(c => { c.checked = es[c.dataset.k]; }); }
+
+  const mk = (kind, key, label, on) =>
+    `<label class="toggleChip${on ? ' on' : ''}" data-kind="${kind}" data-key="${key}"><input type="checkbox" ${on ? 'checked' : ''}>${label}</label>`;
+
+  $('enablePairGrid').innerHTML = PAIRS.map(p => mk('pair', p, PAIR_JP[p], voiceSettings.enabled_pairs[p] !== false)).join('');
+  $('enableTfGrid').innerHTML = TF_ALL.map(tf => mk('tf', tf, TF_JP[tf], voiceSettings.enabled_tfs[tf] !== false)).join('');
+  $('visiblePairGrid').innerHTML = PAIRS.map(p => mk('visible', p, PAIR_JP[p], voiceSettings.visible_pairs[p] !== false)).join('');
+  $('visibleTfGrid').innerHTML = TF_ALL.map(tf => mk('visibletf', tf, TF_JP[tf], voiceSettings.visible_tfs[tf] !== false)).join('');
+
+  $('dowOnGrid').innerHTML = mk('flag', 'dow_on', '鳴らす', voiceSettings.dow_on !== false);
+  $('cloudOnGrid').innerHTML = mk('flag', 'cloud_on', '鳴らす', voiceSettings.cloud_on !== false);
+  $('comboOnGrid').innerHTML = mk('flag', 'combo_on', '鳴らす', voiceSettings.combo_on !== false);
+  $('comboTmplUp').value = voiceSettings.combo_template_up || '';
+  $('comboTmplDown').value = voiceSettings.combo_template_down || '';
+  $('comboEnablePairGrid').innerHTML = PAIRS.map(p => mk('xpair', p, PAIR_JP[p], (voiceSettings.combo_enabled_pairs || {})[p] !== false)).join('');
+  $('comboEnableTfGrid').innerHTML = CLOUD_TFS.map(tf => mk('xtf', tf, TF_JP[tf], (voiceSettings.combo_enabled_tfs || {})[tf] !== false)).join('');
+  $('cloudTmplUp').value = voiceSettings.cloud_template_up || '';
+  $('cloudTmplDown').value = voiceSettings.cloud_template_down || '';
+  $('cloudThOnGrid').innerHTML = mk('flag', 'cloud_th_on', '厚みの条件', !!voiceSettings.cloud_th_on);
+  { const th = Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {}); $('cloudThInputs').innerHTML = CLOUD_TFS.map(tf => `<label style="font-size:12px;white-space:nowrap">${TF_SHORT[tf]} <input type="number" class="cloudThIn" data-tf="${tf}" step="0.01" min="0" value="${th[tf]}" style="width:56px">%</label>`).join(''); }
+  $('cloudThTmplUp').value = voiceSettings.cloud_th_template_up || '';
+  $('cloudThTmplDown').value = voiceSettings.cloud_th_template_down || '';
+  $('cloudEnablePairGrid').innerHTML = PAIRS.map(p => mk('cpair', p, PAIR_JP[p], (voiceSettings.cloud_enabled_pairs || {})[p] !== false)).join('');
+  $('cloudEnableTfGrid').innerHTML = CLOUD_TFS.map(tf => mk('ctf', tf, TF_JP[tf], (voiceSettings.cloud_enabled_tfs || {})[tf] !== false)).join('');
+  renderCalignSettings();
+  renderAlignSettings();
+  renderVoiceSelect();
+}
+
+document.addEventListener('change', (e) => {
+  const chip = e.target.closest('.toggleChip');
+  if (!chip) return;
+  const kind = chip.dataset.kind, key = chip.dataset.key;
+  if (!kind) return;   // 「向きがそろった」の段階のチップは別の処理(ここでは何もしない)
+  if (kind === 'flag') { voiceSettings[key] = e.target.checked; chip.classList.toggle('on', e.target.checked); return; }   // 種類ごとのON/OFF
+  if (kind === 'xpair' || kind === 'xtf') {
+    const sk = kind === 'xpair' ? 'combo_enabled_pairs' : 'combo_enabled_tfs';
+    voiceSettings[sk] = voiceSettings[sk] || {};
+    if (e.target.checked) { delete voiceSettings[sk][key]; chip.classList.add('on'); } else { voiceSettings[sk][key] = false; chip.classList.remove('on'); }
+    return;
+  }
+  const storeKey = kind === 'pair' ? 'enabled_pairs' : kind === 'tf' ? 'enabled_tfs' : kind === 'cpair' ? 'cloud_enabled_pairs' : kind === 'ctf' ? 'cloud_enabled_tfs' : kind === 'visibletf' ? 'visible_tfs' : 'visible_pairs';
+  voiceSettings[storeKey] = voiceSettings[storeKey] || {};
+  if (e.target.checked) { delete voiceSettings[storeKey][key]; chip.classList.add('on'); }
+  else { voiceSettings[storeKey][key] = false; chip.classList.remove('on'); }
+  if (kind === 'visible' || kind === 'visibletf') renderAll();
+});
+
+$('hmFontSizeSelect').addEventListener('change', () => {
+  const v = parseInt($('hmFontSizeSelect').value, 10);
+  voiceSettings.hm_font_size = v;
+  applyHmFontSize(v);
+});
+
+$('cloudDotSelect').addEventListener('change', () => {
+  voiceSettings.cloud_dot = $('cloudDotSelect').value;
+  renderAll();
+});
+document.querySelectorAll('.elaShowChk').forEach(c => c.addEventListener('change', () => {
+  voiceSettings.elapsed_show = Object.assign({}, voiceSettings.elapsed_show || {}, { [c.dataset.k]: c.checked });
+  renderAll();
+}));
+$('cloudThShowSelect').addEventListener('change', () => {
+  voiceSettings.cloud_th_show = $('cloudThShowSelect').value === '1';
+  renderAll();
+});
+$('barsDisplaySelect').addEventListener('change', () => {
+  voiceSettings.bars_display = $('barsDisplaySelect').value;
+  renderAll();
+});
+// 経過時間表示のときは、画面を開いたままでも分が進むよう30秒ごとに描き直す
+setInterval(() => { if (voiceSettings.bars_display === 'elapsed') renderAll(); }, 30000);
+
+function showSettingsTab(t){
+  document.querySelectorAll('#settingsPanel .stabBtn').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  document.querySelectorAll('#settingsPanel .stab').forEach(d => d.classList.toggle('on', d.dataset.tab === t));
+  try { localStorage.setItem('alertWindowSettingsTab', t); } catch (e) { /* no-op */ }
+}
+$('settingsTabs').addEventListener('click', (e) => { const b = e.target.closest('.stabBtn'); if (b) showSettingsTab(b.dataset.tab); });
+(function(){ let t = 'dow'; try { t = localStorage.getItem('alertWindowSettingsTab') || 'dow'; } catch (e) { /* no-op */ } showSettingsTab(t); })();
+document.addEventListener('click', (e) => { const h = e.target.closest('.sdetHead'); if (h && !e.target.closest('.qm')) h.parentElement.classList.toggle('open'); });
+
+$('ackAllBtn').addEventListener('click', () => {
+  activeAlerts = {}; activeCloudAlerts = {};
+  renderAll(); updateAckAllBtn();
+});
+
+$('gearBtn').addEventListener('click', () => {
+  $('settingsPanel').classList.toggle('open');
+  closeToolMenu();   // 個別設定を開いたら、設定が見えるようにメニューは閉じる
+});
+
+// ---- Toolメニュー(毎回閉じた状態で始まる。ボタンの外・✕・Escで閉じる) ----
+function openToolMenu(){ $('toolDrawer').classList.add('open'); $('toolOverlay').classList.add('open'); }
+function closeToolMenu(){ $('toolDrawer').classList.remove('open'); $('toolOverlay').classList.remove('open'); }
+$('toolBtn').addEventListener('click', () => { $('toolDrawer').classList.contains('open') ? closeToolMenu() : openToolMenu(); });
+$('toolClose').addEventListener('click', closeToolMenu);
+$('toolOverlay').addEventListener('click', closeToolMenu);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeToolMenu(); });
+
+$('testUpBtn').addEventListener('click', () => {
+  playBell();
+  setTimeout(() => speak(buildSpeechText({pair:'USDJPY', tf:'5', direction:'up', scope_jp:'デイトレ'})), 450);
+});
+$('testDownBtn').addEventListener('click', () => {
+  playBell();
+  setTimeout(() => speak(buildSpeechText({pair:'USDJPY', tf:'5', direction:'down', scope_jp:'デイトレ'})), 450);
+});
+
+$('cloudTestUpBtn').addEventListener('click', () => {
+  voiceSettings.cloud_template_up = $('cloudTmplUp').value;
+  playBell();
+  setTimeout(() => speak(buildCloudSpeechText({pair:'USDJPY', tf:'5', direction:'up'}), voiceSettings.cloud_voice_name), 450);
+});
+$('cloudTestDownBtn').addEventListener('click', () => {
+  voiceSettings.cloud_template_down = $('cloudTmplDown').value;
+  playBell();
+  setTimeout(() => speak(buildCloudSpeechText({pair:'USDJPY', tf:'5', direction:'down'}), voiceSettings.cloud_voice_name), 450);
+});
+$('cloudThTestUpBtn').addEventListener('click', () => {
+  voiceSettings.cloud_th_template_up = $('cloudThTmplUp').value;
+  playBell();
+  setTimeout(() => speak(buildCloudSpeechText({pair:'USDJPY', tf:'15', direction:'up', th:true}), voiceSettings.cloud_voice_name), 450);
+});
+$('cloudThTestDownBtn').addEventListener('click', () => {
+  voiceSettings.cloud_th_template_down = $('cloudThTmplDown').value;
+  playBell();
+  setTimeout(() => speak(buildCloudSpeechText({pair:'USDJPY', tf:'15', direction:'down', th:true}), voiceSettings.cloud_voice_name), 450);
+});
+$('comboTestUpBtn').addEventListener('click', () => {
+  voiceSettings.combo_template_up = $('comboTmplUp').value;
+  playBell();
+  setTimeout(() => speak(buildComboSpeechText({pair:'USDJPY', tf:'5', direction:'up'}), voiceSettings.combo_voice_name), 450);
+});
+$('comboTestDownBtn').addEventListener('click', () => {
+  voiceSettings.combo_template_down = $('comboTmplDown').value;
+  playBell();
+  setTimeout(() => speak(buildComboSpeechText({pair:'USDJPY', tf:'5', direction:'down'}), voiceSettings.combo_voice_name), 450);
+});
+
+$('saveSettingsBtn').addEventListener('click', () => {
+  voiceSettings.template_up = $('tmplUp').value;
+  voiceSettings.template_down = $('tmplDown').value;
+  voiceSettings.align = collectAlignSettings();
+  voiceSettings.cloud_template_up = $('cloudTmplUp').value;
+  voiceSettings.cloud_template_down = $('cloudTmplDown').value;
+  voiceSettings.cloud_align = collectCalignSettings();
+  voiceSettings.cloud_th = collectCloudTh();
+  voiceSettings.cloud_th_template_up = $('cloudThTmplUp').value;
+  voiceSettings.cloud_th_template_down = $('cloudThTmplDown').value;
+  voiceSettings.combo_template_up = $('comboTmplUp').value;
+  voiceSettings.combo_template_down = $('comboTmplDown').value;
+  fetch('/api/alert_voice_settings', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(voiceSettings)
+  }).then(r => r.json()).then(res => {
+    if (res && res.settings) voiceSettings = res.settings;
+    renderSettingsPanel();
+    renderAll();
+    const st = $('saveStatus');
+    st.classList.add('show');
+    setTimeout(() => st.classList.remove('show'), 1800);
+  }).catch(() => {});
+});
+
+// ---- 初期データ取得 ----
+fetch('/api/angle_data').then(r => r.json()).then(data => { angleData = data || {}; renderAll(); }).catch(() => renderAll());
+Promise.all([fetch('/api/dow_alert_history').then(r => r.json()).catch(() => []), fetch('/api/cloud_alert_history').then(r => r.ok ? r.json() : []).catch(() => [])]).then(([dl, cl]) => {
+  // ダウ転換と雲交差を受信時刻の順に並べて出す(雲交差の履歴はサーバーの再起動で消える)
+  const all = (dl || []).concat((cl || []).map(e => Object.assign({ kind: 'cloud' }, e)));
+  all.sort((a, b) => String(a.received_at || '').localeCompare(String(b.received_at || '')));
+  all.forEach(e => addHistoryRow(e, false));
+}).catch(() => {});
+fetch('/api/alert_voice_settings').then(r => r.json()).then(s => {
+  voiceSettings = Object.assign({}, voiceSettings, s || {});
+  voiceSettings.enabled_pairs = voiceSettings.enabled_pairs || {};
+  voiceSettings.enabled_tfs = voiceSettings.enabled_tfs || {};
+  voiceSettings.visible_pairs = voiceSettings.visible_pairs || {};
+  voiceSettings.visible_tfs = voiceSettings.visible_tfs || {};
+  voiceSettings.cloud_enabled_pairs = voiceSettings.cloud_enabled_pairs || {};
+  voiceSettings.cloud_enabled_tfs = voiceSettings.cloud_enabled_tfs || {};
+  voiceSettings.combo_enabled_pairs = voiceSettings.combo_enabled_pairs || {};
+  voiceSettings.combo_enabled_tfs = voiceSettings.combo_enabled_tfs || {};
+  renderSettingsPanel();
+  renderAll();
+  pickVoice();
+}).catch(() => { renderSettingsPanel(); });
+
+// ---- リアルタイム更新 ----
+const socket = io();
+socket.on('angle_update', (msg) => {
+  angleData = (msg && msg.data) || angleData;
+  renderAll();
+});
+socket.on('new_dow_alert', (entry) => {
+  addHistoryRow(entry, true);
+  activeAlerts[cellKey(entry.pair, entry.tf)] = true;
+  if (comboAgrees(entry)) activeCloudAlerts[cellKey(entry.pair, entry.tf)] = true;   // そろった時は雲の帯も点滅(2026-11-09)
+  renderAll();
+  // ダウ転換+雲交差がそろった時はその声だけ鳴らす。そろっていなければ「ダウ転換のみ」の声(2026-11-09)
+  if (comboAgrees(entry) && isComboEnabled(entry)) {
+    playBell();
+    setTimeout(() => speak(buildComboSpeechText(entry), voiceSettings.combo_voice_name), 450);
+  } else if (voiceSettings.dow_on !== false && isSoundEnabled(entry)) {
+    playBell();
+    setTimeout(() => speak(buildSpeechText(entry) || entry.text), 450);
+  }
+  // 向きがそろった時の発声(一番大きい段階の1つだけ。通貨ペアのオフ設定は守る)
+  try {
+    const lv = findAlignLevel(entry);
+    if (lv && voiceSettings.dow_on !== false && alignConf(lv).enabled && voiceSettings.enabled_pairs[entry.pair] !== false) {   // ダウ転換のみがOFFなら鳴らさない
+      if (!isSoundEnabled(entry)) playBell();
+      setTimeout(() => speak(buildAlignText(entry.pair, lv, entry.direction)), 450);
+    }
+  } catch (err) { /* 発声の判定で失敗しても通常のアラートには影響させない */ }
+});
+
+// 雲交差の通知(2026-11-08): ダウ転換と同じく、帯の点滅・履歴・音声(個別設定に従う)・向きがそろった時の発声
+socket.on('new_cloud_alert', (entry) => {
+  entry = Object.assign({ kind: 'cloud' }, entry);
+  addHistoryRow(entry, true);
+  activeCloudAlerts[cellKey(entry.pair, entry.tf)] = true;
+  if (comboAgrees(entry)) activeAlerts[cellKey(entry.pair, entry.tf)] = true;   // そろった時はダウ転換のセルも点滅(2026-11-09)
+  renderAll();
+  if (comboAgrees(entry) && isComboEnabled(entry)) {   // ダウ転換と同じ向き → そろった時の声だけ
+    playBell();
+    setTimeout(() => speak(buildComboSpeechText(entry), voiceSettings.combo_voice_name), 450);
+  } else if (voiceSettings.cloud_on !== false && isCloudSoundEnabled(entry)) {
+    playBell();
+    setTimeout(() => speak(buildCloudSpeechText(entry) || entry.text, voiceSettings.cloud_voice_name), 450);
+  }
+  try {
+    const lv = findCalignLevel(entry);
+    if (lv && voiceSettings.cloud_on !== false && calignConf(lv).enabled && (voiceSettings.cloud_enabled_pairs || {})[entry.pair] !== false) {   // 雲交差のみがOFFなら鳴らさない
+      if (!isCloudSoundEnabled(entry)) playBell();
+      setTimeout(() => speak(buildCalignText(entry.pair, lv, entry.direction), voiceSettings.cloud_voice_name), 450);
+    }
+  } catch (err) { /* 発声の判定で失敗しても通常のアラートには影響させない */ }
+});
+
+renderAll();
+</script>
+<script>
+// 縮める/戻すボタン(2026-11-09)。読み込み直したときに縮めた状態だったら、帯のまま表示する
+$('miniBtn').addEventListener('click', miniOn);
+$('miniBar').addEventListener('click', miniOff);
+try { if (localStorage.getItem('alertWindowMini') === '1') { _miniGrace = true; document.body.classList.add('mini'); setTimeout(() => { _miniN0 = alertCount(); _miniGrace = false; }, 3000); } } catch(e) {}   // 読み込み直後の復元分では点滅させない
+</script>
+</body>
+</html>

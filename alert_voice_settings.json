@@ -21,7 +21,7 @@
     "240": false
   },
   "voice_name": "Microsoft 七海 Online (Natural) - Japanese (Japan)",
-  "hm_font_size": 11,
+  "hm_font_size": 14,
   "cloud_template_up": "{pair}、{tf}、交差、上昇。{pair}",
   "cloud_template_down": "{pair}、{tf}、交差、下降。{pair}",
   "cloud_enabled_pairs": {
@@ -78,7 +78,7 @@
   },
   "cloud_th_template_up": "{pair}、{tf}、雲の厚みが条件を満たしました、上昇です。{pair}",
   "cloud_th_template_down": "{pair}、{tf}、雲の厚みが条件を満たしました、下降です。{pair}",
-  "bars_display": "elapsed",
+  "bars_display": "bars",
   "pair_order": [
     "GBPUSD",
     "EURUSD",
@@ -114,5 +114,8 @@
       "down": "全てのダウがそろいました、下降です。{pair}"
     }
   },
-  "cloud_dot": "both"
+  "cloud_dot": "both",
+  "elapsed_show": {
+    "dow": false
+  }
 }
