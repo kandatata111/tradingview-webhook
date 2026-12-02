@@ -77,6 +77,7 @@
   [data-theme="light"] .sfr{border-color:rgba(99,102,241,0.45)}
   .sb{display:flex;align-items:center;justify-content:flex-start;border-radius:6px;padding:2px 6px;box-shadow:none;font-size:var(--hm-font-size);font-weight:700;line-height:1.2;color:#fff;text-shadow:0 1px 1px rgba(0,0,0,0.35);white-space:nowrap;text-align:left}
   .sfr .cstrip.sb{flex:1;border-radius:6px}
+  .sfr > .sb{height:26px;padding-top:0;padding-bottom:0}   /* 札の高さはダウ・雲とも26pxにそろえる(表示の選び方で変わらない 2026-12-02) */
   .sb .k{display:inline-block;text-align:right;padding-right:3px}.sb.hm .k{min-width:1em}.sb.cstrip .k{min-width:1.6em}
   .sb .ang{margin-left:2px}
   .sb .t{display:inline-block;text-align:right;min-width:4.7em;font-variant-numeric:tabular-nums}.sb.sbn .t{min-width:1.3em}   /* バー数表示。.bars は角度グラフの箱の名前と重なるので使わない(2026-12-01) */
@@ -84,7 +85,7 @@
   .sb .th{padding-left:5px;font-variant-numeric:tabular-nums}
   /* 縦積み型の角度(2026-12-01): 足の行ごとの横のメモリバー。左端=0・長さ=角度の大きさ・色=プラス青/マイナス赤。太さは札と同じ */
   .stRow>.stBars.stHB{grid-column:3;width:auto;align-self:stretch;display:flex;align-items:stretch;gap:4px;margin-left:8px;cursor:pointer}
-  .stHB .hTrack{width:100px;margin:4.5px 0;background:rgba(255,255,255,0.20);border-radius:6px;overflow:hidden;display:flex}
+  .stHB .hTrack{width:100px;margin:4px 0;background:rgba(255,255,255,0.20);border-radius:6px;overflow:hidden;display:flex}
   [data-theme="light"] .stHB .hTrack{background:rgba(99,102,241,0.10)}
   .stHB .hEla{display:flex;align-items:center;font-size:var(--hm-font-size);font-weight:700;color:var(--text);white-space:nowrap}.stHB .ta{display:inline-block;text-align:right;font-variant-numeric:tabular-nums}
   .stHB .hFill{height:100%;border-radius:6px}
@@ -735,8 +736,17 @@ function miniFit(){
   const bar = $('miniBar'); if (!bar) return;
   const r = bar.getBoundingClientRect();
   const fw = window.outerWidth - window.innerWidth, fh = window.outerHeight - window.innerHeight;
-  keepBL(Math.ceil(r.width) + fw, Math.ceil(r.height) + fh);
+  // 横幅: MINI_W。高さ: 帯の高さぴったり(ただしブラウザは窓を100より小さくできない 2026-12-02)
+  const W = Math.max(Math.ceil(r.width) + fw, MINI_W);
+  keepBL(W, Math.ceil(r.height) + fh);
+  // 窓の大きさがずれて付いたとき(高さが余るなど)は、少し待って中身の高さに合わせ直す
+  [150, 450].forEach(ms => setTimeout(() => {
+    if (!document.body.classList.contains('mini')) return;
+    const bh = Math.ceil($('miniBar').getBoundingClientRect().height), dh = window.innerHeight - bh;
+    if (Math.abs(dh) > 1) keepBL(window.outerWidth, window.outerHeight - dh);
+  }, ms));
 }
+const MINI_W = 185;   // 縮めたときの窓の横幅(🌐の右に…だけが出るくらい。表示の拡大率125%で画面上およそ232)
 function miniOn(){
   if (document.body.classList.contains('mini')) return;
   try { localStorage.setItem('alertWindowMiniSize', JSON.stringify({w: window.outerWidth, h: window.outerHeight})); localStorage.setItem('alertWindowMini', '1'); } catch(e) {}
@@ -771,24 +781,31 @@ function thHitOf(d, tf){
   if (!d || !(thr > 0) || !Array.isArray(d.th_rec)) return null;
   return d.th_rec.find(x => Array.isArray(x) && Number(x[1]) >= thr) || null;
 }
-function onThClick(tj){   // 済/未をクリック: 厚みの条件を満たした日時(ダウ転換の日時と同じ出し方)
+function onThClick(tj){   // 済/未・その右の[経過]をクリック: 厚みの条件を満たした日時(ダウ転換の日時と同じ出し方)
   const pair = tj.dataset.pair, tf = tj.dataset.tf, d = (angleData[pair] || {})[tf] || {};
   const label = `${PAIR_JP[pair] || pair} ${TF_JP_BAR[tf] || tf}`, thr = Number(Object.assign({}, CLOUD_TH_DEF, voiceSettings.cloud_th || {})[tf]);
   const h = thHitOf(d, tf), now = Number(d.cloud_th);
-  if (h) showClickInfo(`${label}: 厚み${thr.toFixed(2)}%到達 ${formatLocalDateTime(Number(h[0]))}(${Number(h[1]).toFixed(3)}%)`);
-  else if (tj.classList.contains('ok')) showClickInfo(`${label}: 厚み${thr.toFixed(2)}%到達(日時不明)`);
+  const ti = h ? thInfo(d, tf) : null;   // 日時=届いた足の確定時刻 / 本数=届いた足から(ダウ転換と同じ数え方 2026-12-02)
+  if (h) showClickInfo(`${label}: 雲厚み ${thr.toFixed(2)}%到達 ${formatLocalDateTime(Number(h[0]))}(${ti ? ti.bars : '-'}本前)`);
+  else if (tj.classList.contains('ok')) showClickInfo(`${label}: 雲厚み ${thr.toFixed(2)}%到達(日時不明)`);
   else showClickInfo(`${label}: まだ届いていません(今 ${isNaN(now) ? '-' : now.toFixed(2)}%/設定 ${thr.toFixed(2)}%)`);
 }
 function onHeatCellClick(e){
-  const tj = e.target.closest && e.target.closest('.tj'); if (tj) { onThClick(tj); return; }
+  const tj0 = e.target.closest && e.target.closest('.tj, .tt, .tto');
+  if (tj0) { const tj = tj0.classList.contains('tj') ? tj0 : (tj0.closest('.cstrip') || {}).querySelector && tj0.closest('.cstrip').querySelector('.tj'); if (tj) { onThClick(tj); return; } }
   const cell = e.target.closest('.hm, .cstrip');
   if (!cell) return;
   const pair = cell.dataset.pair, tf = cell.dataset.tf;
   const label = `${PAIR_JP[pair] || pair} ${TF_JP_BAR[tf] || tf}`;
   const d = (pair && tf) ? (angleData[pair] || {})[tf] : null;
   // ダウ転換が起きた日時を、バー数から(土日を除いて)さかのぼって出す
-  const info = d ? dowInfo(d, tf) : null;
-  showClickInfo(info ? `${label}: ダウ転換 ${formatLocalDateTime(info.origin)}(${info.bars}本前)` : `${label}: 日時不明`);
+  if (cell.classList.contains('cstrip')) {   // 雲交差の帯(GC/DC・厚み%): 交差した日時とバー何本前か(2026-12-02)
+    const ci = d ? cloudInfo(d, tf) : null;
+    showClickInfo(ci ? `${label}: 雲交差 ${d.cloud || ''} ${formatLocalDateTime(ci.origin)}(${ci.bars}本前)` : `${label}: 雲交差 日時不明`);
+  } else {
+    const info = d ? dowInfo(d, tf) : null;
+    showClickInfo(info ? `${label}: ダウ転換 ${formatLocalDateTime(info.origin)}(${info.bars}本前)` : `${label}: 日時不明`);
+  }
   if (cell.classList.contains('alerting')) {
     if (cell.classList.contains('cstrip')) delete activeCloudAlerts[cellKey(pair, tf)];   // 雲交差の帯
     else delete activeAlerts[cellKey(pair, tf)];
@@ -806,6 +823,11 @@ function onBarClick(e){
   const pair = cell.dataset.pair, tf = cell.dataset.tf;
   const label = `${PAIR_JP[pair] || pair} ${TF_JP_BAR[tf] || tf}`;
   const d = (pair && tf) ? (angleData[pair] || {})[tf] : null;
+  if (cell.classList.contains('stHB')) {   // 縦積み型の角度のバー・数字: 今の向き(プラス/マイナス)になった日時とバー何本前か(2026-12-02)
+    const ai = d ? angInfo(d, tf) : null, a = d ? Number(d.angle) : NaN;
+    showClickInfo(ai && !isNaN(a) ? `${label}: 角度 ${a > 0 ? 'プラス' : 'マイナス'} ${formatLocalDateTime(ai.origin)}(${ai.bars}本前)` : `${label}: 角度 日時不明`);
+    return;
+  }
   const t = d && formatUpdatedAt(d.updated_at);
   showClickInfo(t ? `${label} 角度: 更新 ${t}` : `${label} 角度: 更新時刻不明`);
 }
