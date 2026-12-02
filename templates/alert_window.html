@@ -241,6 +241,7 @@
     </div>
     <div class="stab" data-tab="view">
       <div class="srow"><span class="slbl">文字サイズ</span><span class="hmFontSizeRow"><select id="hmFontSizeSelect"></select></span>
+        <span class="slbl" style="margin-left:12px">表示倍率<span class="qm" title="この画面全体(札・バー・余白・ボタン)の大きさ。ブラウザの拡大・縮小とは別に、この画面だけで決まります(通貨強弱などの画面は変わりません)。すぐ反映・この画面で覚えます">?</span></span><span class="hmFontSizeRow"><select id="pageZoomSelect"></select></span>
         <span class="slbl" style="margin-left:12px">経過<span class="qm" title="ダウ転換・雲交差からの経過の表示(バー数 / 経過時間 DD/hh/mm)">?</span></span><span class="hmFontSizeRow"><select id="barsDisplaySelect"><option value="bars">バー数</option><option value="elapsed">経過時間</option></select></span>
         <span class="slbl" style="margin-left:12px">経過を出す<span class="qm" title="縦積み型で、それぞれの経過([ ]の中)を出すかどうか。ダウ転換=▲▼の札 / 雲交差=GC・DCの札 / 雲の厚み=済の右 / 角度=角度の数字の右(今の向き(+/-)が続いている経過)">?</span></span><label style="white-space:nowrap"><input type="checkbox" class="elaShowChk" data-k="dow">ダウ転換</label> <label style="white-space:nowrap"><input type="checkbox" class="elaShowChk" data-k="cloud">雲交差</label> <label style="white-space:nowrap"><input type="checkbox" class="elaShowChk" data-k="th">雲の厚み</label> <label style="white-space:nowrap"><input type="checkbox" class="elaShowChk" data-k="ang">角度</label></div>
       <div class="srow"><span class="slbl">表示選択<span class="qm" title="ヒートマップに出すもの。ダウ転換(▲▼のセル)・雲交差(GC/DCの帯)・両方">?</span></span><span class="hmFontSizeRow"><select id="cloudDotSelect"><option value="both">両方表示</option><option value="dow">ダウ転換のみ表示</option><option value="cloud">雲交差のみ表示</option></select></span>
@@ -300,6 +301,8 @@
     <div class="vGrid" id="vertBarGrid"></div>
   </div>
 
+  <div id="retiredBar" style="display:none;padding:8px 12px;border-radius:10px;background:#ff4d3d;color:#fff;font-weight:700">この画面は使っていません(アラートの声は鳴りません)。ダウ雲アラートはPCの画面で開いてください: <a href="http://127.0.0.1:5100/alert_window" style="color:#fff">http://127.0.0.1:5100/alert_window</a></div>
+  <div id="pastBar" style="display:none;align-items:center;gap:10px;padding:6px 10px;border-radius:10px;background:#ff9800;color:#111;font-weight:700"><span id="pastTxt"></span><button type="button" id="pastNow" style="margin-left:auto">最新に戻る</button></div>
   <div class="card" id="stackCard" style="padding:12px 14px;display:none;flex-direction:column;gap:10px">
     <div id="stackWrap"></div>
   </div>
@@ -333,6 +336,16 @@ const MAX_ANGLE = 90;   // 棒の高さの正規化に使う上限(度)
 let selectedTf = 'all';   // タブUIを廃止したため常に全列を同等に強調する
 let layoutMode = 'horizontal';   // 'horizontal'=現行(ペア=行) / 'vertical'=入替(ペア=列)
 let angleData = {};     // { pair: { tf: {angle, direction, updated_at} } }
+// ---- PCの画面として開いたとき(http://127.0.0.1:5100/alert_window 2026-12-02 移行の第1段階) ----
+//  PCMODE: 値・設定・履歴はPCのダウ雲チャート経由でRenderから読む(同じもの1つ)。リアルタイムの知らせはRenderに直接つなぐ。
+//  アラートの音声・ベルはRenderの画面だけで鳴らす(二重に鳴らさない。テストの声は鳴る)。比較検索の判定バーに連動して、その時の状態を出す(PAST)
+const PCMODE = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+const RENDER_URL = 'https://tradingview-webhook-s5x1.onrender.com';
+// 第2段階(2026-12-02): アラートの声・ベルはPCの画面で鳴らす。Renderの画面は使わない(開いても鳴らさず、PCの画面へ案内する)。
+//  Renderの画面に戻すときは RENDER_RETIRED を false にして deploy する
+const RENDER_RETIRED = true;
+let angleLive = {}, PAST = null, _quietUntil = 0;   // PAST = {now:判定バーの足が確定した時刻(UTCミリ秒), T, tf, data}
+function nowMs(){ return PAST ? PAST.now : Date.now(); }   // 経過(バー数・時間)の基準。過去表示中は判定バーの時点
 let muted = false;
 let activeAlerts = {};   // 点滅中のセル。key="ペア_時間足"→true (セルを左クリックすると解除)
 let voiceSettings = {
@@ -518,7 +531,7 @@ function rebuildStaleDirTimes(){
 //  予備: 上の時刻が使えない(再起動で上書きされた)ときだけ、PC側が数えたバー数(bars_elapsed)を使う。
 //  どちらも無ければ null。
 function dowInfo(d, tf){
-  const tfMin = Number(tf), step = tfMin * 60000, now = Date.now();
+  const tfMin = Number(tf), step = tfMin * 60000, now = nowMs();
   let origin = null;
   const t = _parseUtcMs(d.dir_updated_at);
   if (!isNaN(t) && !_staleDirTimes.has(d.dir_updated_at)) {
@@ -536,7 +549,7 @@ function dowInfo(d, tf){
 }
 // 雲の交差からの経過(ダウ転換のdowInfoと同じ数え方。交差が起きた足の始まりから数える)
 function cloudInfo(d, tf){
-  const tfMin = Number(tf), step = tfMin * 60000, now = Date.now();
+  const tfMin = Number(tf), step = tfMin * 60000, now = nowMs();
   const t = Number(d.cloud_t);
   if (!d || d.cloud_t === null || d.cloud_t === undefined || isNaN(t)) return null;
   const origin = snapBarStartMs(t, tfMin);
@@ -545,13 +558,13 @@ function cloudInfo(d, tf){
 // 雲の厚みが設定に初めて届いた足からの経過(cloudInfoと同じ数え方。届いた足の始まりから数える 2026-12-01)
 function thInfo(d, tf){
   const h = thHitOf(d, tf); if (!h) return null;
-  const tfMin = Number(tf), step = tfMin * 60000, now = Date.now(), origin = snapBarStartMs(Number(h[0]) - step, tfMin);
+  const tfMin = Number(tf), step = tfMin * 60000, now = nowMs(), origin = snapBarStartMs(Number(h[0]) - step, tfMin);
   return { origin: origin, bars: Math.max(0, Math.floor(tradingMsBetween(origin, now) / step) - missingDailyBreakBars(origin, now, tfMin)) };
 }
 // 角度の今の向き(プラス/マイナス)が始まった足からの経過(cloudInfoと同じ数え方 2026-12-01)
 function angInfo(d, tf){
   const t = Number(d && d.ang_t); if (!d || d.ang_t === null || d.ang_t === undefined || isNaN(t)) return null;
-  const tfMin = Number(tf), step = tfMin * 60000, now = Date.now(), origin = snapBarStartMs(t, tfMin);
+  const tfMin = Number(tf), step = tfMin * 60000, now = nowMs(), origin = snapBarStartMs(t, tfMin);
   return { origin: origin, bars: Math.max(0, Math.floor(tradingMsBetween(origin, now) / step) - missingDailyBreakBars(origin, now, tfMin)) };
 }
 // 経過の表示/非表示(画面の「表示」タブ)。未設定は表示
@@ -1081,6 +1094,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function speak(text, voiceName){   // voiceName: 種類ごとの声の名前(空・見つからない時はダウ転換の声)
   if (muted || !('speechSynthesis' in window)) return;
+  if (Date.now() < _quietUntil) return;   // 使っていないRenderの画面では、届いたアラートの声は鳴らさない(PCの画面が鳴らす)
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'ja-JP';
   const v = voiceName ? availableJaVoices.find(x => x.name === voiceName) : null;
@@ -1089,6 +1103,7 @@ function speak(text, voiceName){   // voiceName: 種類ごとの声の名前(空
 }
 
 function playBell(){
+  if (Date.now() < _quietUntil) return;
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const o = ctx.createOscillator();
@@ -1432,6 +1447,15 @@ document.addEventListener('change', (e) => {
   if (kind === 'visible' || kind === 'visibletf') renderAll();
 });
 
+// ---- 表示倍率(2026-12-02): この画面だけの大きさ。ブラウザの拡大・縮小は同じサイト(127.0.0.1:5100)の画面すべてに効くので、画面の中で別に持つ ----
+function applyPageZoom(pct){ const w = document.querySelector('.wrap'); if (w) w.style.zoom = (pct && pct !== 100) ? String(pct / 100) : ''; }
+(function initPageZoom(){
+  const sel = $('pageZoomSelect'); if (!sel) return;
+  for (let p = 50; p <= 150; p += 10) { const o = document.createElement('option'); o.value = String(p); o.textContent = p + '%'; sel.appendChild(o); }
+  let v = 100; try { v = parseInt(localStorage.getItem('alertWindowZoom') || '100', 10) || 100; } catch (e) {}
+  sel.value = String(v); applyPageZoom(v);
+  sel.addEventListener('change', () => { const p = parseInt(sel.value, 10) || 100; applyPageZoom(p); try { localStorage.setItem('alertWindowZoom', String(p)); } catch (e) {} requestAnimationFrame(drawPairBoxes); });
+})();
 $('hmFontSizeSelect').addEventListener('change', () => {
   const v = parseInt($('hmFontSizeSelect').value, 10);
   voiceSettings.hm_font_size = v;
@@ -1551,7 +1575,7 @@ $('saveSettingsBtn').addEventListener('click', () => {
 });
 
 // ---- 初期データ取得 ----
-fetch('/api/angle_data').then(r => r.json()).then(data => { angleData = data || {}; renderAll(); }).catch(() => renderAll());
+fetch('/api/angle_data').then(r => r.json()).then(data => { angleLive = data || {}; if (!PAST) angleData = angleLive; renderAll(); }).catch(() => renderAll());
 Promise.all([fetch('/api/dow_alert_history').then(r => r.json()).catch(() => []), fetch('/api/cloud_alert_history').then(r => r.ok ? r.json() : []).catch(() => [])]).then(([dl, cl]) => {
   // ダウ転換と雲交差を受信時刻の順に並べて出す(雲交差の履歴はサーバーの再起動で消える)
   const all = (dl || []).concat((cl || []).map(e => Object.assign({ kind: 'cloud' }, e)));
@@ -1574,12 +1598,13 @@ fetch('/api/alert_voice_settings').then(r => r.json()).then(s => {
 }).catch(() => { renderSettingsPanel(); });
 
 // ---- リアルタイム更新 ----
-const socket = io();
+const socket = PCMODE ? io(RENDER_URL) : io();   // PCの画面はRenderに直接つなぐ
 socket.on('angle_update', (msg) => {
-  angleData = (msg && msg.data) || angleData;
-  renderAll();
+  angleLive = (msg && msg.data) || angleLive;
+  if (!PAST) { angleData = angleLive; renderAll(); }   // 過去表示中は、最新の値を裏で受け取るだけ
 });
 socket.on('new_dow_alert', (entry) => {
+  if (!PCMODE && RENDER_RETIRED) _quietUntil = Date.now() + 3000;
   addHistoryRow(entry, true);
   activeAlerts[cellKey(entry.pair, entry.tf)] = true;
   if (comboAgrees(entry)) activeCloudAlerts[cellKey(entry.pair, entry.tf)] = true;   // そろった時は雲の帯も点滅(2026-11-09)
@@ -1604,6 +1629,7 @@ socket.on('new_dow_alert', (entry) => {
 
 // 雲交差の通知(2026-11-08): ダウ転換と同じく、帯の点滅・履歴・音声(個別設定に従う)・向きがそろった時の発声
 socket.on('new_cloud_alert', (entry) => {
+  if (!PCMODE && RENDER_RETIRED) _quietUntil = Date.now() + 3000;
   entry = Object.assign({ kind: 'cloud' }, entry);
   addHistoryRow(entry, true);
   activeCloudAlerts[cellKey(entry.pair, entry.tf)] = true;
@@ -1632,6 +1658,40 @@ renderAll();
 $('miniBtn').addEventListener('click', miniOn);
 $('miniBar').addEventListener('click', miniOff);
 try { if (localStorage.getItem('alertWindowMini') === '1') { _miniGrace = true; document.body.classList.add('mini'); setTimeout(() => { _miniN0 = alertCount(); _miniGrace = false; }, 3000); } } catch(e) {}   // 読み込み直後の復元分では点滅させない
+
+// ---- 比較検索の判定バー(オレンジの縦線)に連動して、その時の状態を出す(PCの画面だけ 2026-12-02) ----
+//  比較検索が知らせる {type:'pos', t:判定バーの足の開始(UTCミリ秒), tf} を受け取り、PCに「その足が確定した時点の状態」を計算してもらう
+if (!PCMODE && RENDER_RETIRED) { const rb = $('retiredBar'); if (rb) rb.style.display = 'block'; }   // Renderの画面: 使っていないことを出す
+if (PCMODE) {
+  let xch = null; try { xch = new BroadcastChannel('cross_strength'); } catch (e) {}
+  let pastReq = 0;
+  const showPast = () => {
+    const b = $('pastBar'); if (!b) return;
+    if (!PAST) { b.style.display = 'none'; return; }
+    b.style.display = 'flex';
+    $('pastTxt').textContent = `判定バーの時点を表示中: ${formatLocalDateTime(PAST.T)}(${TF_JP_BAR[PAST.tf] || PAST.tf}の足・確定 ${formatLocalDateTime(PAST.now)})`;
+  };
+  const goLive = () => { PAST = null; angleData = angleLive; showPast(); renderAll(); };
+  const loadPast = async (T, tf) => {
+    const my = ++pastReq;
+    try {
+      const j = await fetch(`/api/alert_state_at?t=${T}&tf=${tf}`).then(r => r.json());
+      if (my !== pastReq) return;   // 新しい位置が来ていたら古い結果は使わない
+      if (j.error) { showClickInfo('判定バーの時点を計算できません: ' + j.error); return; }
+      PAST = { T: Number(T), tf: String(tf), now: Number(j.now), data: j.data || {} };
+      angleData = PAST.data; showPast(); renderAll();
+    } catch (e) { showClickInfo('判定バーの時点を取得できません'); }
+  };
+  if (xch) {
+    xch.onmessage = ev => {
+      const m = ev.data || {};
+      if (m.type !== 'pos') return;
+      if (m.t == null) goLive(); else loadPast(m.t, m.tf || '5');
+    };
+    xch.postMessage({ type: 'hello' });   // 開いたときに、比較検索に今の判定バーの位置を教えてもらう
+  }
+  const pn = $('pastNow'); if (pn) pn.onclick = () => { if (xch) xch.postMessage({ type: 'clear' }); goLive(); };
+}
 </script>
 </body>
 </html>
